@@ -56,7 +56,6 @@ class SealedBid(Environment[SealedBidConfig]):
             "card": self.cards[seat],
             "points": self.points,
             "rounds_left": self.config.rounds - self.rounds_played,
-            "highest_card": self.config.highest_card,
             "last_round": self.last_round,
         }
 
