@@ -6,14 +6,15 @@ runner uses this module and never sees the game's own objects. The rules are in
 """
 
 import json
-from collections.abc import Callable, Sequence
-from typing import Annotated, Literal, Self, final
+from collections.abc import Callable, Mapping, Sequence
+from enum import Enum
+from typing import Annotated, Literal, Self, cast, final
 
-from pydantic import Field, TypeAdapter, ValidationError, model_validator
+from pydantic import BaseModel, Field, JsonValue, TypeAdapter, ValidationError, model_validator
 
 from ergodiac.core.hidden import check
-from ergodiac.core.legal import LegalActions, Violation, violation
-from ergodiac.core.models import InputModel, JsonObject, PlainObject, Seat
+from ergodiac.core.legal import LegalActions, Number, Option, Violation, violation
+from ergodiac.core.models import InputModel, JsonObject, PlainObject, Seat, check_json
 from ergodiac.core.outcome import Outcome
 from ergodiac.core.replay import DrawRecord
 from ergodiac.core.replay_file import MAX_VALUES
@@ -36,9 +37,16 @@ __all__ = [
     "Stop",
     "Verdict",
     "explain",
+    "plain",
 ]
 
 _MAX_REASON = 200
+_MAX_PLACE = 64
+_MAX_DEPTH = 64
+_MAX_INTEGER = 2**53 - 1
+_MAX_ANSWER = 1 << 20
+_MAX_PLAYERS = 1000
+_NAME = r"^[a-z][a-z0-9_]{0,63}$"
 
 type Text = Annotated[str, Field(min_length=1, max_length=200)]
 type Schema = JsonObject
@@ -49,7 +57,11 @@ class ConfigError(ValueError):
 
 
 class GameError(Exception):
-    """The game broke a rule or failed. The match is void, and no bot is to blame."""
+    """The game broke a rule or failed. The match is void, and no bot is to blame.
+
+    The text is for the organiser only. It can hold the message of an error in the game's own code,
+    which may name a hidden value.
+    """
 
 
 class Describe(InputModel):
@@ -77,15 +89,15 @@ class Description(InputModel):
         observation_schema: The format of an observation, if the game declares it.
     """
 
-    name: str
-    rules_version: int
-    min_players: int
-    max_players: int
+    name: Annotated[str, Field(pattern=_NAME)]
+    rules_version: Annotated[int, Field(ge=1)]
+    min_players: Annotated[int, Field(ge=1)]
+    max_players: Annotated[int, Field(le=_MAX_PLAYERS)]
     higher_score_wins: bool
     handles_faults: bool
-    max_steps: int
-    max_step_ms: int
-    max_bytes: int
+    max_steps: Annotated[int, Field(ge=1, le=1_000_000)]
+    max_step_ms: Annotated[int, Field(ge=1)]
+    max_bytes: Annotated[int, Field(ge=1, le=_MAX_ANSWER)]
     config: PlainObject
     config_schema: Schema
     observation_schema: Schema | None
@@ -152,7 +164,7 @@ class Refuse(InputModel):
 class Verdict(InputModel):
     """The answer to `Refuse`: why the action is illegal, or None if it is legal."""
 
-    reason: str | None
+    reason: Annotated[str, Field(min_length=1)] | None
 
 
 class Stop(InputModel):
@@ -169,14 +181,14 @@ class Request(InputModel):
 
     Attributes:
         seat: The player.
-        phase: What the player is asked for.
+        phase: A short name for what the player is asked, such as `bid`.
         observation: What the player sees.
         legal: What the player may do.
         default: A safe action, if there is one.
     """
 
     seat: Seat
-    phase: Text
+    phase: Annotated[str, Field(pattern=_NAME)]
     observation: PlainObject
     legal: LegalActions
     default: PlainObject | None
@@ -191,7 +203,7 @@ class GameEvent(InputModel):
         visible_to: The players who are told, or None for everybody.
     """
 
-    kind: Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
+    kind: Annotated[str, Field(pattern=_NAME)]
     payload: JsonObject
     visible_to: tuple[Seat, ...] | None
 
@@ -218,8 +230,16 @@ class Position(InputModel):
     debug: tuple[str, ...]
 
 
+class _Ranks(BaseModel):
+    ranks: Annotated[tuple[JsonValue, ...], Field(max_length=_MAX_PLAYERS)] | None = None
+
+
+class _RanksInside(BaseModel):
+    outcome: _Ranks | None = None
+
+
 def explain(error: ValidationError) -> str:
-    """Say what is wrong with data, without quoting it.
+    """Say what is wrong with data, without quoting anything except the names of fields.
 
     Args:
         error: What pydantic found.
@@ -229,10 +249,139 @@ def explain(error: ValidationError) -> str:
     """
     parts: list[str] = []
     for detail in error.errors(include_url=False, include_context=False, include_input=False)[:3]:
-        place = ".".join(str(part) for part in detail["loc"])
+        # A field's name can be any text, of any length.
+        place = ".".join(json.dumps(str(part)[:_MAX_PLACE])[1:-1] for part in detail["loc"])
         problem = detail["msg"].removeprefix("Value error, ")
+        if _NAME in problem:
+            problem = "use a short name of small letters, digits and _"
         parts.append(f"{place}: {problem}" if place else problem)
     return "; ".join(parts)
+
+
+class _NotPlainError(Exception):
+    """Something is not plain data. Each level adds its part of the place on the way up."""
+
+    def __init__(self, problem: str) -> None:
+        super().__init__(problem)
+        self.problem: str = problem
+        self.place: str = ""
+
+
+def _advice(value: object) -> str:
+    if isinstance(value, Enum):
+        return ". Use its .value"
+    if isinstance(value, set | frozenset):
+        return ". Use sorted(...)"
+    if hasattr(value, "tolist"):
+        return ". Use its .tolist()"
+    if hasattr(value, "__float__"):
+        return ". Use int(...) or float(...)"
+    return ""
+
+
+def _copy_scalar(value: object) -> JsonValue:
+    if isinstance(value, str):
+        if not value.isascii():
+            try:
+                _ = value.encode()
+            except UnicodeEncodeError:
+                message = "has half of a surrogate pair"
+                raise _NotPlainError(message) from None
+        return value
+    # Exact types, because a NumPy number or an enum member would not survive the journey.
+    if type(value) is int:
+        if abs(value) > _MAX_INTEGER:
+            message = "is a whole number beyond 2**53 - 1"
+            raise _NotPlainError(message)
+        return value
+    if type(value) is float:
+        if value - value != 0:
+            message = "is NaN or infinity, which is not plain data"
+            raise _NotPlainError(message)
+        return value
+    message = f"is a {type(value).__name__}, which is not plain data{_advice(value)}"
+    raise _NotPlainError(message)
+
+
+def _copy_key(key: object, *, markers: bool) -> str:
+    if type(key) is not str:
+        message = f"has a key of type {type(key).__name__}, and keys must be text"
+        raise _NotPlainError(message)
+    if not markers and key == "$hidden":
+        message = "is marked with hidden(...), which only state and emit can use. Leave it out"
+        raise _NotPlainError(message)
+    if not markers and key.startswith("$"):
+        message = "has a key that starts with $, which is reserved"
+        raise _NotPlainError(message)
+    return key
+
+
+def _copy(value: object, depth: int, *, markers: bool) -> JsonValue:
+    # The usual cases come first, because this runs on every value in every step.
+    if (
+        value is None
+        or type(value) is bool
+        or (type(value) is str and value.isascii())
+        or (type(value) is int and -_MAX_INTEGER <= value <= _MAX_INTEGER)
+    ):
+        return value
+    if isinstance(value, BaseModel):
+        value = value.model_dump(mode="json")
+    if not isinstance(value, list | tuple | Mapping):
+        return _copy_scalar(value)
+    if depth > _MAX_DEPTH:
+        message = f"is nested more than {_MAX_DEPTH} deep"
+        raise _NotPlainError(message)
+    place = ""
+    try:
+        if isinstance(value, Mapping):
+            copy: dict[str, JsonValue] = {}
+            for key, item in cast("Mapping[object, object]", value).items():
+                place = ""
+                name = _copy_key(key, markers=markers)
+                place = f".{name}"
+                copy[name] = _copy(item, depth + 1, markers=markers)
+            return copy
+        items: list[JsonValue] = []
+        for item in cast("list[object] | tuple[object, ...]", value):
+            place = f"[{len(items)}]"
+            items.append(_copy(item, depth + 1, markers=markers))
+    except _NotPlainError as error:
+        error.place = place + error.place
+        raise
+    return items
+
+
+def plain(value: object, name: str, *, markers: bool = False) -> JsonValue:
+    """Copy a game's data as plain JSON values.
+
+    Args:
+        value: The data. Tuples become lists, and a pydantic model becomes an object.
+        name: What the data is, for the message.
+        markers: Whether it may hold markers for hidden values. The host checks their form.
+
+    Returns:
+        The copy, which no later change to the original can alter.
+
+    Raises:
+        GameError: If something in it is not plain data. The message says where.
+    """
+    try:
+        return _copy(value, 1, markers=markers)
+    except _NotPlainError as error:
+        message = f"{name}{error.place} {error.problem}"
+        raise GameError(message) from None
+
+
+def _printable(text: str) -> str:
+    """Shorten a game's text, which goes to a bot and into logs, and make it printable ASCII."""
+    shown = ""
+    for char in text[:_MAX_REASON]:
+        piece = json.dumps(char)[1:-1]
+        if len(shown) + len(piece) > _MAX_REASON:
+            break
+        shown += piece
+    return shown
 
 
 def _require(condition: bool, message: str) -> None:  # noqa: FBT001  # reason: it reads like an assertion
@@ -245,7 +394,7 @@ class Host:
     """Runs one match of a game for the match runner, and checks everything that the game sends.
 
     A game may be faulty or hostile. Whatever it sends is checked here before anybody else sees it,
-    and a failure is a `GameError`.
+    and a failure is a `GameError`. After one, the match is over and cannot go on.
     """
 
     def __init__(self, exchange: Callable[[bytes], bytes], config: JsonObject) -> None:
@@ -262,10 +411,18 @@ class Host:
         """
         self._exchange = exchange
         self._pending: dict[int, Request] = {}
+        self._accepted: dict[int, str] = {}
         self._out: set[int] = set()
         self._players = 0
         self._running = False
-        self.description: Description = self._ask(Describe(config=config), Description)
+        try:
+            command = Describe(config=config)
+        except ValidationError as error:
+            message = f"the settings are not plain data: {explain(error)}"
+            raise ConfigError(message) from None
+        self.description: Description = self._ask(command, Description, _MAX_ANSWER)
+        about = self.description
+        _require(about.min_players <= about.max_players, "min_players is more than max_players")
 
     def start(self, players: int, seed: GameSeed) -> Position:
         """Start the match.
@@ -311,38 +468,56 @@ class Host:
 
         Raises:
             GameError: If the game fails.
+            ValueError: If the player has no request now.
         """
+        if seat not in self._pending:
+            message = f"player {seat} has no request now"
+            raise ValueError(message)
         legal = self._pending[seat].legal
         if (found := violation(action, legal)) is not None:
             return found
         if not any(rule.free and rule.kind == action["kind"] for rule in legal):
             return None
-        reason = self._ask(Refuse(seat=seat, action=action), Verdict).reason
+        try:
+            command = Refuse(seat=seat, action=cast("JsonObject", _copy(action, 1, markers=False)))
+        except _NotPlainError as error:
+            place = f"{action['kind']}{error.place}"
+            return Violation("bad_value", None, _printable(f"{place} {error.problem}"))
+        # If the game fails, the match must not go on.
+        pending = self._end()
+        reason = self._ask(command, Verdict, self.description.max_bytes).reason
+        self._pending, self._running = pending, True
         if reason is None:
+            self._accepted[seat] = json.dumps(action)
             return None
-        # The text comes from a game, and goes to a bot and into logs.
-        return Violation("refused", None, json.dumps(reason)[1:-1][:_MAX_REASON])
+        return Violation("refused", None, _printable(reason))
 
     def step(self, replies: Sequence[Reply]) -> Position:
         """Play one step.
 
         Args:
-            replies: One reply for each request. `problem` has found nothing wrong with the actions.
+            replies: One reply for each request. Check a bot's action with `problem` first.
 
         Returns:
             The new position.
 
         Raises:
             GameError: If the game fails or sends something wrong.
-            ValueError: If the replies do not match the requests, or have a fault that this game
-                does not handle.
+            RuntimeError: If no match is running.
+            ValueError: If the replies do not match the requests, or have an illegal action, or a
+                fault that this game does not handle.
         """
+        self._check_running()
         if sorted(reply.seat for reply in replies) != sorted(self._pending):
             message = "a step needs one reply for each request"
             raise ValueError(message)
         if not self.description.handles_faults and any(reply.fault for reply in replies):
             message = f"{self.description.name} does not handle faults"
             raise ValueError(message)
+        for reply in replies:
+            if reply.action is not None and (wrong := self._wrong(reply.seat, reply.action)):
+                message = f"player {reply.seat}'s action is illegal: {wrong.reason}"
+                raise ValueError(message)
         self._out |= {reply.seat for reply in replies if reply.forfeit}
         return self._accept(Step(replies=tuple(sorted(replies, key=lambda reply: reply.seat))))
 
@@ -356,37 +531,49 @@ class Host:
             GameError: If the game fails or sends something wrong.
             RuntimeError: If no match is running.
         """
+        self._check_running()
+        _ = self._end()
+        outcome = self._ask(Stop(), Outcome, self.description.max_bytes)
+        self._check_outcome(outcome)
+        return outcome
+
+    def _wrong(self, seat: int, action: JsonObject) -> Violation | None:
+        # The game is not asked again about an action that it has just accepted.
+        request = self._pending[seat]
+        if json.dumps(action) in (self._accepted.get(seat), json.dumps(request.default)):
+            return violation(action, request.legal)
+        return self.problem(seat, action)
+
+    def _check_running(self) -> None:
         if not self._running:
             message = "no match is running"
             raise RuntimeError(message)
-        outcome = self._ask(Stop(), Outcome)
-        self._check_outcome(outcome)
-        self._running = False
-        self._pending = {}
-        return outcome
 
-    def _ask[T: InputModel](self, command: Command, answer: type[T]) -> T:
-        data = self._exchange(command.model_dump_json().encode())
-        try:
-            return answer.model_validate_json(data)
-        except ValidationError as error:
-            message = f"the game sent a wrong answer to {command.call}: {explain(error)}"
-            raise GameError(message) from None
+    def _end(self) -> dict[int, Request]:
+        """Take the match as over, until the game has given a good answer."""
+        pending, self._pending, self._running = self._pending, {}, False
+        return pending
 
-    def _accept(self, command: Start | Step) -> Position:
-        self._running = False
-        self._pending = {}
+    def _ask[T: InputModel](self, command: Command, answer: type[T], limit: int) -> T:
         data = self._exchange(command.model_dump_json().encode())
-        limit = self.description.max_bytes
         _require(len(data) <= limit, f"the game sent {len(data)} bytes, and its limit is {limit}")
         # Many small values need far more memory than their text, and a replay limits them as well.
         values = sum(map(data.count, (b",", b"[", b"{")))
         _require(values <= MAX_VALUES // 2, f"the game sent more than {MAX_VALUES // 2} values")
         try:
-            position = Position.model_validate_json(data)
+            if values > _MAX_PLAYERS:
+                # Checking the ranks takes time that grows with the square of their number.
+                _ = (_Ranks if answer is Outcome else _RanksInside).model_validate_json(data)
+            # Some of the types inside ignore an unknown field when a replay is read.
+            return answer.model_validate_json(data, extra="forbid")
         except ValidationError as error:
-            message = f"the game sent a wrong position: {explain(error)}"
+            message = f"the game sent a wrong answer to {command.call}: {explain(error)}"
             raise GameError(message) from None
+
+    def _accept(self, command: Start | Step) -> Position:
+        _ = self._end()
+        self._accepted = {}
+        position = self._ask(command, Position, self.description.max_bytes)
         self._check(position)
         self._pending = {request.seat: request for request in position.requests}
         self._running = not position.over
@@ -395,7 +582,7 @@ class Host:
     def _check(self, position: Position) -> None:
         """Check what the types alone cannot say."""
         seats = [request.seat for request in position.requests]
-        _require(seats == sorted(set(seats)), "a player was asked twice in one step")
+        _require(seats == sorted(set(seats)), "each player is asked once, in seat order")
         _require(
             all(seat < self._players for seat in seats), "a player who does not exist was asked"
         )
@@ -405,9 +592,14 @@ class Host:
         )
         _require((position.outcome is not None) == position.over, "a result comes only at the end")
         for request in position.requests:
-            if request.default is not None:
-                wrong = violation(request.default, request.legal)
-                _require(wrong is None, f"player {request.seat}'s default action is not legal")
+            self._check_legal(request)
+        for draw in position.draws:
+            numbers = draw.value if isinstance(draw.value, tuple) else (draw.value,)
+            try:
+                _ = check_json((*draw.args, *numbers))
+            except ValueError as error:
+                message = f"a random draw is wrong: {error}"
+                raise GameError(message) from None
         try:
             check(position.state, self._players)
             for event in position.events:
@@ -419,6 +611,26 @@ class Host:
         _require(all(seat < self._players for seat in told), "an event is for an unknown player")
         if position.outcome is not None:
             self._check_outcome(position.outcome)
+
+    def _check_legal(self, request: Request) -> None:
+        try:
+            for rule in request.legal:
+                for field in rule.fields.values():
+                    if isinstance(field, Number):
+                        _ = check_json((field.min, field.max, field.step))
+                    else:
+                        # A marker here would be sent to the player as it is.
+                        choices = field.options if isinstance(field, Option) else field.items
+                        _ = check_json(choices, plain=True)
+        except ValueError as error:
+            message = f"player {request.seat}'s legal actions are wrong: {error}"
+            raise GameError(message) from None
+        if request.default is not None:
+            wrong = violation(request.default, request.legal)
+            reason = "" if wrong is None else wrong.reason[:_MAX_REASON]
+            _require(
+                wrong is None, f"player {request.seat}'s default action is not legal: {reason}"
+            )
 
     def _check_outcome(self, outcome: Outcome) -> None:
         _require(len(outcome.scores) == self._players, "the result needs one score for each player")
