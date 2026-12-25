@@ -73,7 +73,8 @@ def test_operations_match_the_vectors(vector):
     results = [run(stream, entry["op"], entry["args"]) for entry in vector["operations"]]
     assert results == [entry["value"] for entry in vector["operations"]]
     recorded = [
-        {"op": draw.op, "args": list(draw.args), "value": draw.value} for draw in rng.take_record()
+        {"stream": draw.stream, "op": draw.op, "args": list(draw.args), "value": draw.value}
+        for draw in rng.take_record()
     ]
     assert json.loads(json.dumps(recorded)) == vector["operations"]
 
@@ -105,6 +106,40 @@ def test_shuffle_and_sample_only_rearrange(seed, items, data):
     shuffled = list(items)
     stream.shuffle(shuffled)
     assert Counter(shuffled) == Counter(items)
+
+
+def test_a_draw_above_the_limit_is_drawn_again():
+    vector = VECTORS["rejection"]
+    stream = Rng(GameSeed(vector["game_seed"])).stream(vector["stream"])
+    a, b = vector["args"]
+    assert int(vector["first_draw"]) >= 2**64 - 2**64 % (b - a + 1)
+    assert stream.randint(a, b) == vector["value"]
+
+
+def test_the_record_of_a_shuffle_holds_positions_not_items():
+    rng = Rng(GameSeed("1" * 64))
+    before = ["ace", "king", "queen", "jack", "ten"]
+    after = list(before)
+    rng.stream("deck").shuffle(after)
+    (draw,) = rng.take_record()
+    assert isinstance(draw.value, tuple)
+    assert [before[position] for position in draw.value] == after != before
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda stream: stream.shuffle((1, 2, 3)),
+        lambda stream: stream.randint(0.5, 3.2),
+        lambda stream: stream.sample([1, 2], True),  # noqa: FBT003
+        lambda stream: stream.sample([1, 2], 1.0),
+    ],
+)
+def test_wrong_types_use_no_draws(call):
+    rng = Rng(GameSeed("0" * 64))
+    with pytest.raises(TypeError):
+        call(rng.stream("x"))
+    assert rng.stream("x").random() == Rng(GameSeed("0" * 64)).stream("x").random()
 
 
 def test_every_order_of_three_cards_is_equally_likely():
@@ -162,9 +197,10 @@ def test_bad_seeds_are_refused_without_showing_them(kind, text):
     assert not text or text not in str(error.value)
 
 
-def test_a_negative_seat_is_refused():
+@pytest.mark.parametrize("seat", [-1, True, 1.0])
+def test_a_wrong_seat_is_refused(seat):
     with pytest.raises(ValueError, match="count from 0"):
-        MasterSeed("0" * 64).bot_seed(-1)
+        MasterSeed("0" * 64).bot_seed(seat)
 
 
 def test_an_unknown_algorithm_is_refused():

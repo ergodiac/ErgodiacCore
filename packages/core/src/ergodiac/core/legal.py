@@ -7,20 +7,62 @@ and the reply, never hidden information.
 
 import json
 from collections.abc import Mapping, Sequence
-from typing import Annotated, Literal, Self
+from dataclasses import dataclass
+from typing import Annotated, Self, final
 
-from pydantic import Field, JsonValue, model_validator
+from pydantic import AfterValidator, Field, JsonValue, model_validator
 
-from ergodiac.core.models import InputModel
+from ergodiac.core.models import InputModel, check_json
 
-__all__ = ["Items", "LegalAction", "LegalActions", "Number", "Option", "violation"]
+__all__ = [
+    "Items",
+    "LegalAction",
+    "LegalActions",
+    "Number",
+    "Option",
+    "Violation",
+    "violation",
+]
 
-type Options = Annotated[tuple[JsonValue, ...], Field(min_length=1)]
+_NAME = r"^[a-z][a-z0-9_]{0,63}$"
+
+type Name = Annotated[str, Field(pattern=_NAME)]
+type Choices = Annotated[tuple[JsonValue, ...], AfterValidator(check_json), Field(max_length=1000)]
 
 
-def _text(value: JsonValue) -> str:
-    # Python thinks that True == 1 == 1.0. As JSON text they differ.
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+@final
+@dataclass(frozen=True, slots=True)
+class Violation:
+    """Why an action is illegal.
+
+    Attributes:
+        code: `unknown_kind`, `missing_field`, `unknown_field` or `bad_value`.
+        field: The field at fault. None for `unknown_field`, because that name is the bot's own
+            text. `reason` shows it safely.
+        reason: The same in words, for the bot's author. It is printable ASCII.
+    """
+
+    code: str
+    field: str | None
+    reason: str
+
+
+def _same(a: JsonValue, b: JsonValue) -> bool:
+    """Compare JSON values. In Python True equals 1, but in JSON it does not.
+
+    The work is limited by the smaller value, so a huge reply costs no more than a small one.
+    """
+    if isinstance(a, bool) or isinstance(b, bool):
+        return a is b
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(map(_same, a, b))
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(_same(value, b[key]) for key, value in a.items())
+    return a == b
+
+
+def _find(value: JsonValue, choices: Sequence[JsonValue]) -> int | None:
+    return next((i for i, choice in enumerate(choices) if _same(choice, value)), None)
 
 
 class Number(InputModel):
@@ -78,7 +120,7 @@ class Option(InputModel):
         options: The values allowed. They can be any JSON, such as `[2, 5]` for a card's place.
     """
 
-    options: Options
+    options: Annotated[Choices, Field(min_length=1)]
 
     def problem(self, value: JsonValue) -> str | None:
         """Say what is wrong with a value.
@@ -89,21 +131,21 @@ class Option(InputModel):
         Returns:
             The problem, or None if the value is allowed.
         """
-        allowed = {_text(option) for option in self.options}
-        return None if _text(value) in allowed else "is not one of the options"
+        return "is not one of the options" if _find(value, self.options) is None else None
 
 
 class Items(InputModel):
     """A field that holds a list, with each item taken from the listed values.
 
     Attributes:
-        items: The values allowed in the list.
+        items: The different values allowed in the list. Name equal cards by their places. It may be
+            empty if the list may be.
         min_items: The shortest list allowed.
         max_items: The longest list allowed.
         repeats: Whether a value may appear more than once.
     """
 
-    items: Options
+    items: Choices
     min_items: Annotated[int, Field(ge=0)] = 0
     max_items: Annotated[int, Field(ge=0)]
     repeats: bool = False
@@ -112,6 +154,13 @@ class Items(InputModel):
     def _check(self) -> Self:
         if self.min_items > self.max_items:
             message = "min_items is more than max_items"
+            raise ValueError(message)
+        if len({json.dumps(item, sort_keys=True) for item in self.items}) < len(self.items):
+            message = "items must be different"
+            raise ValueError(message)
+        most = self.max_items if self.repeats and self.items else len(self.items)
+        if self.min_items > most:
+            message = "there are not enough items to fill the list"
             raise ValueError(message)
         return self
 
@@ -128,10 +177,10 @@ class Items(InputModel):
             return "is not a list"
         if not self.min_items <= len(value) <= self.max_items:
             return f"does not have {self.min_items} to {self.max_items} items"
-        texts = [_text(item) for item in value]
-        if not set(texts) <= {_text(item) for item in self.items}:
+        found = [_find(item, self.items) for item in value]
+        if None in found:
             return "has an item that is not one of the options"
-        if not self.repeats and len(set(texts)) < len(texts):
+        if not self.repeats and len(set(found)) < len(found):
             return "has the same item twice"
         return None
 
@@ -153,9 +202,9 @@ class LegalAction(InputModel):
         free: Whether any fields are allowed.
     """
 
-    kind: Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
-    fields: dict[str, Number | Option | Items] = Field(default_factory=dict)
-    free: Literal[True] | None = None
+    kind: Name
+    fields: dict[Name, Number | Option | Items] = Field(default_factory=dict)
+    free: bool = False
 
     @model_validator(mode="after")
     def _check(self) -> Self:
@@ -167,7 +216,7 @@ class LegalAction(InputModel):
             raise ValueError(message)
         return self
 
-    def problem(self, action: Mapping[str, JsonValue]) -> str | None:
+    def problem(self, action: Mapping[str, JsonValue]) -> Violation | None:
         """Say what is wrong with an action of this kind.
 
         Args:
@@ -180,19 +229,21 @@ class LegalAction(InputModel):
             return None
         given = action.keys() - {"kind"}
         if missing := sorted(self.fields.keys() - given):
-            return f"{self.kind} needs the field {missing[0]}"
+            name = missing[0]
+            return Violation("missing_field", name, f"{self.kind} needs the field {name}")
         if extra := sorted(given - self.fields.keys()):
-            return f"{self.kind} has no field {_text(extra[0][:64])}"
+            shown = json.dumps(extra[0][:32])
+            return Violation("unknown_field", None, f"{self.kind} has no field {shown}")
         for name, rule in self.fields.items():
             if problem := rule.problem(action[name]):
-                return f"{name} {problem}"
+                return Violation("bad_value", name, f"{name} {problem}")
         return None
 
 
-type LegalActions = Annotated[tuple[LegalAction, ...], Field(min_length=1)]
+type LegalActions = Annotated[tuple[LegalAction, ...], Field(min_length=1, max_length=1000)]
 
 
-def violation(action: Mapping[str, JsonValue], legal: Sequence[LegalAction]) -> str | None:
+def violation(action: Mapping[str, JsonValue], legal: Sequence[LegalAction]) -> Violation | None:
     """Check an action against the legal ones.
 
     Args:
@@ -200,11 +251,14 @@ def violation(action: Mapping[str, JsonValue], legal: Sequence[LegalAction]) -> 
         legal: What the game said is legal.
 
     Returns:
-        Why the action is illegal, in words that the bot's author can be shown, or None if it is
-        legal.
+        Why the action is illegal, or None if it is legal.
     """
-    kind = action.get("kind")
-    problems = [rule.problem(action) for rule in legal if rule.kind == kind]
-    if not problems:
-        return "kind is not one of: " + ", ".join(sorted({rule.kind for rule in legal}))
+    rules = [rule for rule in legal if rule.kind == action.get("kind")]
+    if not rules:
+        kinds = ", ".join(sorted({rule.kind for rule in legal}))
+        return Violation("unknown_kind", "kind", f"kind is not one of: {kinds}")
+    given = action.keys() - {"kind"}
+    # The rule with the most similar fields is the one that the bot probably meant.
+    rules.sort(key=lambda rule: len(rule.fields.keys() ^ given))
+    problems = [rule.problem(action) for rule in rules]
     return None if None in problems else problems[0]

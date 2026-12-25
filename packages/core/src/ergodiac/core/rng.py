@@ -116,7 +116,11 @@ class Stream:
 
         Raises:
             ValueError: If `a` is more than `b`, or the range is too large.
+            TypeError: If `a` or `b` is not an integer.
         """
+        if type(a) is not int or type(b) is not int:
+            message = "randint needs integers"
+            raise TypeError(message)
         if not (-_LIMIT <= a <= b <= _LIMIT and b - a < _LIMIT):
             message = f"randint needs a <= b, within 2**53, not {a} and {b}"
             raise ValueError(message)
@@ -149,6 +153,8 @@ class Stream:
         Args:
             items: The list to shuffle.
         """
+        # Fails now, before any draw, if the items cannot be replaced.
+        items[:] = list(items)
         order = list(range(len(items)))
         for i in range(len(order) - 1, 0, -1):
             j = self._below(i + 1)
@@ -168,7 +174,11 @@ class Stream:
 
         Raises:
             ValueError: If `k` is negative or more than the number of items.
+            TypeError: If `k` is not an integer.
         """
+        if type(k) is not int:
+            message = "sample needs an integer"
+            raise TypeError(message)
         if not 0 <= k <= len(items):
             message = f"cannot choose {k} of {len(items)} items"
             raise ValueError(message)
@@ -208,7 +218,8 @@ class Rng:
         Raises:
             ValueError: If the seed is for an algorithm that this version does not have.
         """
-        if (seed.algorithm, seed.algorithm_version) != (ALGORITHM, ALGORITHM_VERSION):
+        known = (ALGORITHM, ALGORITHM_VERSION)
+        if (seed.algorithm, seed.algorithm_version) != known:
             message = f"unknown random algorithm: {seed.algorithm} {seed.algorithm_version}"
             raise ValueError(message)
         self._seed = seed

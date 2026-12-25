@@ -63,7 +63,7 @@ class GameSeed:
         if not _STREAM_NAME.fullmatch(name):
             message = f"stream names use 1 to 64 of a-z, 0-9, '_' and '.', not {name!r}"
             raise ValueError(message)
-        return _derive(bytes.fromhex(self.hex), f"ergodiac/{self.algorithm_version}/stream/{name}")
+        return _derive(bytes.fromhex(self.hex), f"ergodiac/{ALGORITHM_VERSION}/stream/{name}")
 
 
 @final
@@ -109,9 +109,10 @@ class MasterSeed:
             The bot's seed, as 64 hexadecimal digits.
 
         Raises:
-            ValueError: If the seat is negative.
+            ValueError: If the seat is not an integer from 0.
         """
-        if seat < 0:
+        # `True` and `1.0` would change the label, and so the seed.
+        if type(seat) is not int or seat < 0:
             message = f"seats count from 0, not {seat}"
             raise ValueError(message)
         return self._derived(f"bot/{seat}")
