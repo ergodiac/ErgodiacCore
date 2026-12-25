@@ -1,5 +1,12 @@
 //! Pure Rust components for Ergodiac. This crate never depends on Python.
 
+mod chacha;
+pub mod random;
+pub mod seeds;
+
+#[cfg(test)]
+mod random_tests;
+
 /// The version shared by every Ergodiac package.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
