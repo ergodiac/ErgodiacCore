@@ -4,8 +4,8 @@ Ergodiac is an open-source library for running bot competitions for student soci
 Participants write a bot in Python, test it on their own computer, and enter it in a tournament.
 Organisers configure a game, or write their own.
 
-**Status: pre-alpha.** This repository holds the project's structure and checks. There is no game,
-SDK or match runner yet, and nothing is published on PyPI.
+**Status: pre-alpha.** You can [write a game](docs/writing-a-game.md), play it in a script
+and check it. There is no SDK for bots or match runner yet, and nothing is published on PyPI.
 
 ## What is planned
 
@@ -24,7 +24,7 @@ Python is the main language. A few parts will also have an optional, faster Rust
 | `crates/` | The Rust code behind the optional `ergodiac-native` package |
 | `protocol/` | Message schemas and test messages, for bots in any language |
 | `specs/` | Specifications and expected results that the code is checked against |
-| `examples/` | Small games that show how to write one, starting with [the guide](docs/writing-a-game.md) |
+| `examples/` | Small games that show how to write one |
 | `docs/adr/` | Decisions about the design, and the reasons for them |
 | `scripts/` | The check command and the checks it runs |
 

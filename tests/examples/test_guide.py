@@ -128,6 +128,13 @@ def test_the_test_in_the_guide_passes():
     names["test_taking_the_last_stone_wins"]()
 
 
+def test_the_way_to_check_a_game_works():
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        exec(snippet("from ergodiac.engine.check"), vars(take_stones).copy())  # noqa: S102  # reason: the code is in our own guide
+    assert "take_stones, rules version 1: passed" in out.getvalue()
+
+
 def test_the_examples_in_the_table_of_rules_are_true():
     names = {
         "allow": allow,

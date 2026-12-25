@@ -359,3 +359,27 @@ def test_taking_the_last_stone_wins():
 
 The same `seed=` always gives the same match, and it is 0 unless you give another. Nothing checks the
 actions here, so play some whole matches with `connect` as well.
+
+## Check it
+
+The game checker plays many random matches, and looks for the mistakes that are easy to make: a secret
+that leaks, a legal action that fails, a match that never ends, a forfeit that breaks the game.
+Install it with `pip install "ergodiac-engine[check]"`.
+
+```python
+from ergodiac.engine.check import check_game
+
+report = check_game(TakeStones)
+print(report)
+assert report.passed
+```
+
+The report says what is wrong and gives the steps that show it. It also says how often each rule was
+really tested, and what was not. A pass means that no match showed a fault, not that there is none.
+
+- Define the game in a module of its own, so that the checker can also import it in a new process.
+- Give it short settings, such as `check_game(TakeStones, {"stones": 5})`, if a match is long.
+- `matches=` plays more of them, and `seed=` plays others.
+
+An organiser runs the same checker before an event. [`specs/games/README.md`](../specs/games/README.md)
+lists the checks.
