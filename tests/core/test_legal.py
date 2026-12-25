@@ -7,7 +7,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 from pydantic import TypeAdapter, ValidationError
 
-from ergodiac.core.legal import LegalAction, LegalActions, violation
+from ergodiac.core.legal import LegalAction, LegalActions, Violation, violation
 
 LEGAL = TypeAdapter(LegalActions).validate_json(
     json.dumps(
@@ -50,6 +50,8 @@ def test_legal_actions_pass(action):
         ({"kind": ["draw"]}, "kind is not one of: bid, draw, order, price, queue, swap"),
         ({"kind": "draw", "x": 1}, 'draw has no field "x"'),
         ({"kind": "bid"}, "bid needs the field amount"),
+        ({"kind": "bid", "all_in": 1}, "all_in is not one of the options"),
+        ({"kind": "draw", "\ud800\u202e": 1}, r'draw has no field "\ud800\u202e"'),
         ({"kind": "bid", "amount": 15}, "amount is outside 0 to 10"),
         ({"kind": "bid", "amount": 3}, "amount is not 0 plus a multiple of 5"),
         ({"kind": "bid", "amount": 5.0}, "amount is not an integer"),
@@ -64,7 +66,14 @@ def test_legal_actions_pass(action):
     ],
 )
 def test_illegal_actions_are_explained(action, reason):
-    assert violation(action, LEGAL) == reason
+    found = violation(action, LEGAL)
+    assert found is not None
+    assert found.reason == reason
+
+
+def test_a_violation_never_repeats_raw_text_from_the_bot():
+    found = violation({"kind": "draw", "\ud800\x9b": 1}, LEGAL)
+    assert found == Violation("unknown_field", None, r'draw has no field "\ud800\u009b"')
 
 
 @pytest.mark.parametrize(
@@ -79,6 +88,10 @@ def test_illegal_actions_are_explained(action, reason):
         {"kind": "a", "fields": {"x": {"options": []}}},
         {"kind": "a", "fields": {"x": {"items": [1], "min_items": 3, "max_items": 2}}},
         {"kind": "a", "field": {}},
+        {"kind": "a", "fields": {"Bad\n": {"options": [1]}}},
+        {"kind": "a", "fields": {"x": {"items": [1], "min_items": 2, "max_items": 2}}},
+        {"kind": "a", "fields": {"x": {"items": [], "min_items": 1, "max_items": 2}}},
+        {"kind": "a", "fields": {"x": {"items": [5, 5, 7], "max_items": 2}}},
     ],
 )
 def test_a_wrong_rule_is_refused(rule):
@@ -91,17 +104,22 @@ def test_a_game_must_list_something():
         TypeAdapter(LegalActions).validate_json("[]")
 
 
+# Characters that are awkward to print or encode, including half of a surrogate pair.
+texts = st.text('ab"\\\n\x9b\u202e\ud800\U0001f0a1', max_size=5)
 json_values = st.recursive(
-    st.none() | st.booleans() | st.integers() | st.floats(allow_nan=False) | st.text(max_size=5),
-    lambda inner: st.lists(inner, max_size=3) | st.dictionaries(st.text(max_size=5), inner),
+    st.none() | st.booleans() | st.integers() | st.floats(allow_nan=False) | texts,
+    lambda inner: st.lists(inner, max_size=3) | st.dictionaries(texts, inner, max_size=3),
     max_leaves=5,
 )
+names = st.sampled_from(["kind", "amount", "cards", "x"]) | texts
 
 
-@given(st.dictionaries(st.sampled_from(["kind", "amount", "cards", "x"]), json_values))
+@given(st.dictionaries(names, json_values, max_size=4))
 def test_any_reply_gets_an_answer(action):
-    reason = violation(action, LEGAL)
-    assert reason is None or reason
+    found = violation(action, LEGAL)
+    if found is not None:
+        assert found.reason.isascii()
+        assert found.reason.isprintable()
 
 
 @given(st.integers(), st.integers(0, 50), st.integers(1, 7), st.integers())
@@ -111,3 +129,49 @@ def test_the_number_check_agrees_with_listing_every_value(low, width, step, valu
     near = low + value % (width + 10) - 5
     allowed = near in range(low, low + width + 1, step)
     assert (violation({"kind": "a", "n": near}, [rule]) is None) == allowed
+
+
+def one(field):
+    return [LegalAction.model_validate_json(json.dumps({"kind": "a", "fields": {"x": field}}))]
+
+
+@pytest.mark.parametrize(
+    ("option", "reply", "legal"),
+    [(1.0, 1, True), (1, 1.0, True), (1, True, False), ([1], [True], False), ({"a": 1}, {}, False)],
+)
+def test_options_compare_as_json_values(option, reply, legal):
+    assert (violation({"kind": "a", "x": reply}, one({"options": [option]})) is None) == legal
+
+
+def test_a_player_with_no_cards_can_send_an_empty_list():
+    rule = one({"items": [], "max_items": 0})
+    assert violation({"kind": "a", "x": []}, rule) is None
+    assert violation({"kind": "a", "x": [1]}, rule) is not None
+
+
+@pytest.mark.parametrize("number", ["NaN", "1e999"])
+def test_options_hold_only_finite_numbers(number):
+    with pytest.raises(ValidationError):
+        LegalAction.model_validate_json(
+            f'{{"kind": "a", "fields": {{"x": {{"options": [{number}]}}}}}}'
+        )
+
+
+def test_a_huge_reply_is_not_read_again_for_every_rule():
+    class Counted(list):
+        reads = 0
+
+        def __iter__(self):
+            Counted.reads += 1
+            return super().__iter__()
+
+    huge = Counted([0] * 1000)
+    assert violation({"kind": "a", "x": huge}, one({"options": [[1, 2]]}) * 300) is not None
+    assert Counted.reads == 0
+
+
+def test_the_shortest_list_and_repeats_are_checked():
+    short = one({"items": [1, 2], "min_items": 1, "max_items": 2})
+    assert violation({"kind": "a", "x": []}, short) is not None
+    again = one({"items": [1, 2], "max_items": 3, "repeats": True})
+    assert violation({"kind": "a", "x": [1, 1, 1]}, again) is None

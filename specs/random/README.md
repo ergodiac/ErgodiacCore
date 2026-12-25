@@ -23,6 +23,9 @@ Every other seed is derived from it with one function:
 derive(key, label) = HMAC-SHA-256(key, UTF-8 bytes of label)      (32 bytes)
 ```
 
+The key is the 32 raw bytes, not their hexadecimal text. The `1` in each label is the algorithm
+version.
+
 | Seed | Derivation | Who receives it |
 |---|---|---|
 | Game seed | `derive(master, "ergodiac/1/game")` | The game |
@@ -69,6 +72,8 @@ until x < limit
 return x mod n
 ```
 
+`limit` is 2^64 when `n` is a power of two, which does not fit in an unsigned 64-bit integer.
+
 It always uses at least one draw, even when `n` is 1.
 
 | Operation | Result |
@@ -87,7 +92,8 @@ It always uses at least one draw, even when `n` is 1.
 ## The record of draws
 
 Each operation adds one entry to the match's record, in the order the game made the calls. Replays
-store it. Entries hold positions, not the items themselves, so that they are always plain numbers.
+store it. An entry has the `stream` name, `op`, `args` and `value`. It holds positions, not the items
+themselves, so that it is always plain numbers.
 
 | `op` | `args` | `value` |
 |---|---|---|
@@ -98,6 +104,9 @@ store it. Entries hold positions, not the items themselves, so that they are alw
 | `sample` | `[length, k]` | The positions chosen, in order |
 
 ## Test vectors
+
+`rejection` is a case where the first draw is at or above the limit, so an implementation that forgets
+to draw again fails it.
 
 `vectors.json` was written by a separate Rust program that uses the published crates `rand_chacha`,
 `hmac` and `sha2`. It shares no code with this project. The first block of

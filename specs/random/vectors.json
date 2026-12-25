@@ -42,66 +42,79 @@
       ],
       "operations": [
         {
+          "stream": "deck",
           "op": "random",
           "args": [],
           "value": 0.5536077412784628
         },
         {
+          "stream": "deck",
           "op": "randint",
           "args": [1, 6],
           "value": 6
         },
         {
+          "stream": "deck",
           "op": "randint",
           "args": [-3, 3],
           "value": -1
         },
         {
+          "stream": "deck",
           "op": "randint",
           "args": [5, 5],
           "value": 5
         },
         {
+          "stream": "deck",
           "op": "randint",
           "args": [1, 9007199254740992],
           "value": 8956685180704492
         },
         {
+          "stream": "deck",
           "op": "randint",
           "args": [-4503599627370495, 4503599627370496],
           "value": 177543961122249
         },
         {
+          "stream": "deck",
           "op": "randint",
           "args": [0, 6000000000000000],
           "value": 1910184379416498
         },
         {
+          "stream": "deck",
           "op": "choice",
           "args": [13],
           "value": 12
         },
         {
+          "stream": "deck",
           "op": "shuffle",
           "args": [54],
           "value": [51, 14, 3, 43, 47, 25, 10, 31, 52, 42, 38, 11, 46, 20, 34, 6, 4, 18, 1, 24, 53, 39, 50, 2, 45, 28, 27, 44, 37, 9, 12, 33, 22, 30, 17, 13, 0, 48, 21, 16, 19, 49, 40, 32, 15, 23, 26, 36, 41, 29, 7, 35, 5, 8]
         },
         {
+          "stream": "deck",
           "op": "shuffle",
           "args": [1],
           "value": [0]
         },
         {
+          "stream": "deck",
           "op": "sample",
           "args": [10, 4],
           "value": [1, 2, 8, 5]
         },
         {
+          "stream": "deck",
           "op": "sample",
           "args": [3, 0],
           "value": []
         },
         {
+          "stream": "deck",
           "op": "random",
           "args": [],
           "value": 0.2243427449487887
@@ -142,66 +155,79 @@
       ],
       "operations": [
         {
+          "stream": "dice.main",
           "op": "random",
           "args": [],
           "value": 0.4212821159587897
         },
         {
+          "stream": "dice.main",
           "op": "randint",
           "args": [1, 6],
           "value": 6
         },
         {
+          "stream": "dice.main",
           "op": "randint",
           "args": [-3, 3],
           "value": -2
         },
         {
+          "stream": "dice.main",
           "op": "randint",
           "args": [5, 5],
           "value": 5
         },
         {
+          "stream": "dice.main",
           "op": "randint",
           "args": [1, 9007199254740992],
           "value": 693072259395239
         },
         {
+          "stream": "dice.main",
           "op": "randint",
           "args": [-4503599627370495, 4503599627370496],
           "value": -3646166000809174
         },
         {
+          "stream": "dice.main",
           "op": "randint",
           "args": [0, 6000000000000000],
           "value": 4981564591710576
         },
         {
+          "stream": "dice.main",
           "op": "choice",
           "args": [13],
           "value": 0
         },
         {
+          "stream": "dice.main",
           "op": "shuffle",
           "args": [54],
           "value": [52, 46, 49, 6, 20, 31, 18, 1, 47, 15, 33, 42, 26, 36, 32, 13, 12, 9, 35, 44, 45, 37, 11, 53, 17, 10, 16, 39, 22, 40, 0, 30, 8, 7, 25, 29, 28, 50, 38, 19, 5, 27, 23, 2, 3, 21, 14, 34, 43, 48, 24, 41, 4, 51]
         },
         {
+          "stream": "dice.main",
           "op": "shuffle",
           "args": [1],
           "value": [0]
         },
         {
+          "stream": "dice.main",
           "op": "sample",
           "args": [10, 4],
           "value": [3, 1, 2, 8]
         },
         {
+          "stream": "dice.main",
           "op": "sample",
           "args": [3, 0],
           "value": []
         },
         {
+          "stream": "dice.main",
           "op": "random",
           "args": [],
           "value": 0.5790138995668218
@@ -242,71 +268,91 @@
       ],
       "operations": [
         {
+          "stream": "a_0",
           "op": "random",
           "args": [],
           "value": 0.12804735984684945
         },
         {
+          "stream": "a_0",
           "op": "randint",
           "args": [1, 6],
           "value": 6
         },
         {
+          "stream": "a_0",
           "op": "randint",
           "args": [-3, 3],
           "value": -2
         },
         {
+          "stream": "a_0",
           "op": "randint",
           "args": [5, 5],
           "value": 5
         },
         {
+          "stream": "a_0",
           "op": "randint",
           "args": [1, 9007199254740992],
           "value": 3666851988187589
         },
         {
+          "stream": "a_0",
           "op": "randint",
           "args": [-4503599627370495, 4503599627370496],
           "value": 1247663023012735
         },
         {
+          "stream": "a_0",
           "op": "randint",
           "args": [0, 6000000000000000],
           "value": 920550569817884
         },
         {
+          "stream": "a_0",
           "op": "choice",
           "args": [13],
           "value": 7
         },
         {
+          "stream": "a_0",
           "op": "shuffle",
           "args": [54],
           "value": [14, 53, 15, 38, 7, 29, 30, 49, 5, 40, 13, 44, 48, 16, 12, 27, 37, 35, 25, 43, 39, 10, 4, 9, 47, 50, 31, 17, 46, 24, 51, 2, 19, 3, 6, 18, 36, 34, 41, 8, 32, 11, 52, 42, 28, 22, 33, 0, 45, 26, 20, 21, 23, 1]
         },
         {
+          "stream": "a_0",
           "op": "shuffle",
           "args": [1],
           "value": [0]
         },
         {
+          "stream": "a_0",
           "op": "sample",
           "args": [10, 4],
           "value": [4, 1, 5, 7]
         },
         {
+          "stream": "a_0",
           "op": "sample",
           "args": [3, 0],
           "value": []
         },
         {
+          "stream": "a_0",
           "op": "random",
           "args": [],
           "value": 0.7865278062413475
         }
       ]
     }
-  ]
+  ],
+  "rejection": {
+    "game_seed": "bf82ba4358772b9cb7fbb4603c787b3b5dec21e537a7dff339013f0d0f0a3429",
+    "stream": "r8478",
+    "args": [0, 9002803354665471],
+    "first_draw": "18445380714171536312",
+    "value": 5598923594734227
+  }
 }
