@@ -291,8 +291,8 @@ def refuse(subject: Subject, chooser: Chooser) -> int:
             if not odd:
                 raise
             message = (
-                f"refuse() allowed an action that the game could not apply: {error}. "
-                "Refuse it, or make apply() accept it."
+                f"The game failed after an action that refuse() allowed: {error}. If the action is "
+                "the reason, refuse it or make apply() accept it."
             )
             raise BrokenError(message, table.steps()) from error
     return count
