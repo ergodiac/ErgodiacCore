@@ -1,0 +1,13 @@
+{"from": "engine", "message": {"type": "hello", "protocol": 1, "match_id": "example-1", "game": {"name": "high_bid", "version": "0.1.0", "rules_version": 1}, "seat": 0, "players": 2, "seed": "8c1f0e6b5d2a49733b90c4de17fa8265049be3d1c7a65f2810d4b39e6c7f5a12", "config": {"rounds": 3}, "clock": {"mode": "wall_clock", "handshake_ms": 5000, "per_move_ms": 200, "bank_ms": 2000}, "observation": "recent"}}
+{"from": "bot", "message": {"type": "ready", "name": "careful", "sdk": "python/0.1.0"}}
+{"from": "engine", "message": {"type": "event", "events": [{"kind": "dealt", "payload": {"cards": [3, 7, 9]}}]}}
+{"from": "engine", "message": {"type": "act", "id": 1, "step": 0, "phase": "bid", "observation": {"round": 1, "hand": [3, 7, 9], "coins": 5}, "legal": [{"kind": "pass"}, {"kind": "bid", "fields": {"amount": {"min": 1, "max": 5}, "card": {"options": [3, 7, 9]}}}], "time_ms": 200, "bank_ms": 2000}}
+{"from": "bot", "message": {"type": "action", "id": 1, "action": {"kind": "bid", "amount": 2, "card": 7}}}
+{"from": "engine", "message": {"type": "event", "events": [{"kind": "revealed", "payload": {"bids": [2, 1], "winner": 0}}]}}
+{"from": "engine", "message": {"type": "act", "id": 2, "step": 1, "phase": "bid", "observation": {"round": 2, "hand": [3, 9], "coins": 3}, "legal": [{"kind": "pass"}, {"kind": "bid", "fields": {"amount": {"min": 1, "max": 3}, "card": {"options": [3, 9]}}}], "time_ms": 200, "bank_ms": 1850}}
+{"from": "bot", "message": {"type": "action", "id": 2, "action": {"kind": "bid", "amount": 4, "card": 9}}}
+{"from": "engine", "message": {"type": "event", "events": [{"kind": "ergodiac.invalid", "payload": {"request_id": 2, "code": "invalid", "reason": "amount is outside 1 to 3", "applied": {"kind": "pass"}}}, {"kind": "revealed", "payload": {"bids": [0, 2], "winner": 1}}]}}
+{"from": "engine", "message": {"type": "act", "id": 3, "step": 2, "phase": "bid", "observation": {"round": 3, "hand": [3, 9], "coins": 3}, "legal": [{"kind": "pass"}, {"kind": "bid", "fields": {"amount": {"min": 1, "max": 3}, "card": {"options": [3, 9]}}}], "time_ms": 200, "bank_ms": 1850}}
+{"from": "bot", "message": {"type": "action", "id": 3, "action": {"kind": "bid", "amount": 3, "card": 9}}}
+{"from": "engine", "message": {"type": "event", "events": [{"kind": "revealed", "payload": {"bids": [3, 2], "winner": 0}}]}}
+{"from": "engine", "message": {"type": "end", "score": 2.0, "rank": 1, "reason": "rounds_played", "forfeited": false}}
