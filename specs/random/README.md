@@ -32,9 +32,9 @@ version.
 | Bot seed for a seat | `derive(master, "ergodiac/1/bot/" + seat)` | That bot only |
 | Stream key | `derive(game seed, "ergodiac/1/stream/" + name)` | Nobody: computed inside the game's process |
 
-- `seat` is the player's number in decimal, from `0`, with no leading zeros.
+- `seat` is the player's number in decimal, from `0`, with no leading zeros. It is below 2^32.
 - A stream name matches `[a-z0-9_.]{1,64}`.
-- Seeds are written as 64 lower-case hexadecimal digits.
+- Seeds are written as 64 lower-case hexadecimal digits. A reader must refuse any other form.
 
 HMAC works in one direction. A bot cannot get from its own seed to the master seed, the game seed or
 another bot's seed. A game cannot reach a bot's seed.
@@ -42,7 +42,8 @@ another bot's seed. A game cannot reach a bot's seed.
 ## Streams
 
 A game draws from named streams, such as `deck` or `dice`. Each stream is independent, so adding a
-draw to one does not change the values of another.
+draw to one does not change the values of another. Asking for the same name again continues the
+stream; it does not start again.
 
 A stream is the ChaCha keystream with **12 rounds**. The state is sixteen 32-bit words, set out as in
 the original ChaCha design:
@@ -84,16 +85,19 @@ It always uses at least one draw, even when `n` is 1.
 | `shuffle(items)` | For `i` from `length - 1` down to 1: swap `items[i]` and `items[below(i + 1)]` |
 | `sample(items, k)` | On a copy, for `i` from 0 to `k - 1`: swap items `i` and `i + below(length - i)`. Return the first `k` |
 
-- In `randint`, `a` and `b` must be from `-2^53` to `2^53`, `a <= b`, and `b - a + 1 <= 2^53`. Every
-  JSON reader can then hold the result exactly.
-- `choice` needs at least one item. `sample` needs `0 <= k <= length`.
-- Wrong arguments are an error, and use no draws.
+- In `randint`, `a` and `b` must be from `-(2^53 - 1)` to `2^53 - 1`, `a <= b`, and
+  `b - a + 1 <= 2^53`. Every JSON reader can then hold the result exactly.
+- `choice` needs at least one item. `sample` needs `0 <= k <= length`. `shuffle` and `sample` accept
+  an empty list, and then use no draws.
+- A list has at most 2^53 - 1 items.
+- Wrong arguments are an error. They use no draws and add nothing to the record.
 
 ## The record of draws
 
 Each operation adds one entry to the match's record, in the order the game made the calls. Replays
 store it. An entry has the `stream` name, `op`, `args` and `value`. It holds positions, not the items
-themselves, so that it is always plain numbers.
+themselves, so that it is always plain numbers. A number from `random` must be read as the nearest
+64-bit floating-point number, which some fast JSON readers do only as an option.
 
 | `op` | `args` | `value` |
 |---|---|---|
@@ -104,6 +108,8 @@ themselves, so that it is always plain numbers.
 | `sample` | `[length, k]` | The positions chosen, in order |
 
 ## Test vectors
+
+The `operations` of each match start at the first draw of its stream.
 
 `rejection` is a case where the first draw is at or above the limit, so an implementation that forgets
 to draw again fails it.
