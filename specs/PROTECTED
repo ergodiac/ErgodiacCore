@@ -1,0 +1,31 @@
+# Paths that only the maintainer changes, or an agent on the maintainer's explicit instruction.
+# A pull request that touches one needs the `spec-change` label (.github/workflows/spec-change.yml).
+# A trailing slash means the whole folder. Add each Python reference implementation when it is written.
+
+# Specifications, expected results, this list and the test-count baseline
+specs/
+
+# The checks themselves
+.claude/
+.github/workflows/
+scripts/
+tests/conftest.py
+tests/repo/
+
+# Tool settings
+.importlinter
+clippy.toml
+deny.toml
+packages/cli/pyrightconfig.json
+packages/core/pyrightconfig.json
+packages/engine/pyrightconfig.json
+packages/games-kaboom/pyrightconfig.json
+packages/native/pyrightconfig.json
+packages/sdk/pyrightconfig.json
+packages/viewers/pyrightconfig.json
+pyrightconfig.base.json
+pytest.ini
+ruff.toml
+rust-toolchain.toml
+rustfmt.toml
+tests/pyrightconfig.json

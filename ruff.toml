@@ -1,0 +1,62 @@
+line-length = 100
+target-version = "py312"
+src = ["packages/*/src", "packages/native/python", "scripts"]
+
+[per-file-target-version]
+"packages/sdk/**" = "py311"
+
+[lint]
+select = [
+  "A",     # shadowed builtins
+  "ANN",   # missing annotations
+  "ARG",   # unused arguments
+  "ASYNC", # async mistakes
+  "B",     # likely bugs
+  "BLE",   # blind except
+  "C4",    # comprehensions
+  "D",     # docstrings
+  "DTZ",   # naive datetimes
+  "E",     # pycodestyle errors
+  "F",     # pyflakes
+  "FBT",   # boolean arguments
+  "G",     # logging format
+  "I",     # import order
+  "ICN",   # import aliases
+  "ISC",   # implicit string concatenation
+  "N",     # names
+  "PERF",  # slow patterns
+  "PGH",   # blanket noqa and type: ignore
+  "PL",    # pylint
+  "PT",    # pytest style
+  "PTH",   # pathlib
+  "RET",   # return statements
+  "RUF",   # Ruff's own rules
+  "S",     # security
+  "SIM",   # simplifications
+  "T20",   # print
+  "TC",    # typing-only imports
+  "UP",    # outdated syntax
+  "W",     # pycodestyle warnings
+]
+ignore = [
+  "D105",    # magic methods may omit docstrings
+  "D107",    # __init__ may omit a docstring
+  "ISC001",  # conflicts with the formatter
+  "PLR0913", # too many arguments: judge case by case
+]
+
+[lint.per-file-ignores]
+# Assertions, magic values, unused fixtures and calls to our own programs are normal in tests.
+"tests/**" = ["ANN", "ARG", "D", "PLR2004", "S101", "S603"]
+# Command-line programs print. Library code uses logging.
+"packages/cli/**" = ["T201"]
+"scripts/**" = ["T201"]
+
+[lint.pydocstyle]
+convention = "google"
+
+[lint.flake8-annotations]
+mypy-init-return = true
+
+[format]
+docstring-code-format = true

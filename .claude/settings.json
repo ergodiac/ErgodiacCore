@@ -1,0 +1,28 @@
+{
+  "permissions": {
+    "deny": [
+      "Edit(/specs/**)",
+      "Edit(/.claude/**)",
+      "Edit(/.github/workflows/**)",
+      "Edit(/scripts/**)",
+      "Edit(/tests/conftest.py)",
+      "Edit(/tests/repo/**)",
+      "Edit(/.importlinter)",
+      "Edit(/clippy.toml)",
+      "Edit(/deny.toml)",
+      "Edit(/packages/cli/pyrightconfig.json)",
+      "Edit(/packages/core/pyrightconfig.json)",
+      "Edit(/packages/engine/pyrightconfig.json)",
+      "Edit(/packages/games-kaboom/pyrightconfig.json)",
+      "Edit(/packages/native/pyrightconfig.json)",
+      "Edit(/packages/sdk/pyrightconfig.json)",
+      "Edit(/packages/viewers/pyrightconfig.json)",
+      "Edit(/pyrightconfig.base.json)",
+      "Edit(/pytest.ini)",
+      "Edit(/ruff.toml)",
+      "Edit(/rust-toolchain.toml)",
+      "Edit(/rustfmt.toml)",
+      "Edit(/tests/pyrightconfig.json)"
+    ]
+  }
+}

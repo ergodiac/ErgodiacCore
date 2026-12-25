@@ -1,0 +1,7 @@
+{
+  "extends": "../pyrightconfig.base.json",
+  "typeCheckingMode": "strict",
+  "include": [
+    "."
+  ]
+}
