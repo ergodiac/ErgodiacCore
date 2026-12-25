@@ -6,8 +6,7 @@ from sealed_bid import SealedBid, SealedBidConfig
 
 from ergodiac.core.boundary import Reply
 from ergodiac.core.env import Turn
-from ergodiac.core.local import connect
-from ergodiac.core.rng import Rng
+from ergodiac.core.local import connect, new_game
 from ergodiac.core.seeds import MasterSeed
 
 SEED = MasterSeed("5e" * 32).game_seed()
@@ -18,20 +17,18 @@ def new_host(settings: dict[str, Any]) -> Any:
     return connect(SealedBid, settings)
 
 
-def new_game(**settings: int) -> SealedBid:
-    game = SealedBid(SealedBidConfig(**settings), 2, Rng(SEED))
-    game.setup()
-    return game
+def bidding(**settings: int) -> SealedBid:
+    return new_game(SealedBid, SealedBidConfig(**settings), players=2)
 
 
 def play_round(game: SealedBid, cards: list[int], bids: list[int]) -> None:
     game.cards = cards
     actions = {seat: {"kind": "bid", "points": bid} for seat, bid in enumerate(bids)}
-    game.apply(Turn(actions=actions, faults={}, forfeits=frozenset()))
+    game.apply(Turn(actions=actions))
 
 
 def test_higher_bidder_wins_the_opponents_card_and_both_pay():
-    game = new_game()
+    game = bidding()
     play_round(game, cards=[2, 9], bids=[3, 1])
     assert game.points == [-3 + 9, -1]
     play_round(game, cards=[4, 7], bids=[0, 5])
@@ -39,13 +36,13 @@ def test_higher_bidder_wins_the_opponents_card_and_both_pay():
 
 
 def test_equal_bids_are_paid_and_win_nothing():
-    game = new_game()
+    game = bidding()
     play_round(game, cards=[2, 9], bids=[4, 4])
     assert game.points == [-4, -4]
 
 
 def test_the_match_ends_after_the_last_round():
-    game = new_game(rounds=2)
+    game = bidding(rounds=2)
     play_round(game, cards=[2, 9], bids=[1, 0])
     assert not game.is_over()
     play_round(game, cards=[3, 3], bids=[0, 1])
@@ -88,10 +85,10 @@ def test_a_player_who_forfeits_ends_below_the_other_even_when_ahead():
 
 
 def test_a_player_who_paid_the_most_still_beats_one_who_forfeits():
-    game = new_game(rounds=3)
+    game = bidding(rounds=3)
     play_round(game, cards=[2, 9], bids=[5, 5])
     play_round(game, cards=[2, 9], bids=[5, 5])
-    game.apply(Turn(actions={}, faults={}, forfeits=frozenset({1})))
+    game.apply(Turn(forfeits=frozenset({1})))
     assert game.outcome().scores == (-10, -15)
 
 
@@ -104,7 +101,7 @@ def test_two_forfeits_at_once_are_a_draw():
 
 
 def test_a_match_that_stops_part_way_counts_the_points_so_far():
-    game = new_game()
+    game = bidding()
     assert game.outcome().scores == (0, 0)
     play_round(game, cards=[2, 9], bids=[3, 1])
     assert game.outcome().scores == (6, -1)
@@ -112,7 +109,7 @@ def test_a_match_that_stops_part_way_counts_the_points_so_far():
 
 
 def test_a_player_sees_only_their_own_card_until_the_round_ends():
-    game = new_game()
+    game = bidding()
     game.cards = [2, 9]
     assert game.observe(0)["card"] == 2
     before = game.observe(0), game.legal(0)

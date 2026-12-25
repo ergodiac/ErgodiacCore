@@ -7,8 +7,7 @@ from power_market import PowerMarket, PowerMarketConfig
 
 from ergodiac.core.boundary import Reply
 from ergodiac.core.env import Turn
-from ergodiac.core.local import connect
-from ergodiac.core.rng import Rng
+from ergodiac.core.local import connect, new_game
 from ergodiac.core.seeds import MasterSeed
 
 SEED = MasterSeed("5e" * 32).game_seed()
@@ -19,16 +18,13 @@ def new_host(settings: dict[str, Any]) -> Any:
     return connect(PowerMarket, settings)
 
 
-def new_game(**settings: int) -> PowerMarket:
+def market(**settings: int) -> PowerMarket:
     """A market whose price does not move, unless the settings say so."""
-    game = PowerMarket(PowerMarketConfig(**{"biggest_move": 0, **settings}), 1, Rng(SEED))
-    game.setup()
-    return game
+    return new_game(PowerMarket, PowerMarketConfig(**{"biggest_move": 0, **settings}), players=1)
 
 
 def hold_price(game: PowerMarket, cents: int) -> None:
-    game.config = game.config.model_copy(update={"usual_price": cents})
-    game.price = cents
+    game.move_price = lambda: setattr(game, "price", cents)
 
 
 def order(side: object, quantity: object, limit: object) -> dict[str, object]:
@@ -39,12 +35,12 @@ def trade(game: PowerMarket, *orders: dict[str, object]) -> list[object]:
     """Play a period, and return how much of each order was traded."""
     action = {"kind": "trade", "orders": list(orders)}
     assert game.refuse(0, action) is None
-    game.apply(Turn(actions={0: action}, faults={}, forfeits=frozenset()))
+    game.apply(Turn(actions={0: action}))
     return [fill["traded"] for fill in game.fills]
 
 
 def test_buying_low_and_selling_high():
-    game = new_game(usual_price=1925)
+    game = market(usual_price=1925)
     assert trade(game, order("buy", 3, 20.00)) == [3]
     assert (game.money, game.stored) == (-3 * 1925, 3)
     hold_price(game, 6010)
@@ -55,20 +51,20 @@ def test_buying_low_and_selling_high():
 
 
 def test_limits_are_inclusive_and_exact_to_the_cent():
-    game = new_game(usual_price=4110)
+    game = market(usual_price=4110)
     assert trade(game, order("buy", 1, 41.09), order("buy", 1, 41.1)) == [0, 1]
     assert trade(game, order("sell", 1, 41.11), order("sell", 1, 41.1)) == [0, 1]
 
 
 def test_the_battery_limits_what_is_traded_in_the_order_of_the_list():
-    game = new_game(capacity=5)
+    game = market(capacity=5)
     buy, sell = order("buy", 4, 100), order("sell", 3, 0)
     assert trade(game, sell, buy, buy, sell) == [0, 4, 1, 3]
     assert game.stored == 2
 
 
 def test_a_negative_price_pays_the_buyer_and_costs_the_seller():
-    game = new_game()
+    game = market()
     hold_price(game, -550)
     assert trade(game, order("buy", 2, -5.5)) == [2]
     assert game.money == 1100
@@ -80,14 +76,14 @@ def test_a_negative_price_pays_the_buyer_and_costs_the_seller():
 
 
 def test_the_price_moves_back_by_a_fifth():
-    game = new_game(usual_price=4000)
+    game = market(usual_price=4000)
     game.price = 9000
     trade(game)
     assert game.price == 8000
 
 
 def test_random_moves_stay_within_the_setting_and_can_make_the_price_negative():
-    game = new_game(usual_price=0, biggest_move=1000, periods=200)
+    game = market(usual_price=0, biggest_move=1000, periods=200)
     lowest = 0
     while not game.is_over():
         expected = game.price + (0 - game.price) // 5
@@ -135,7 +131,7 @@ def test_right_orders_are_accepted():
 
 
 def test_every_price_in_cents_survives_the_trip_through_dollars():
-    game = new_game()
+    game = market()
     for cents in range(-10_000, 10_000):
         assert game.refuse_order(order("buy", 1, cents / 100)) is None
 
@@ -152,8 +148,8 @@ def test_doing_nothing_scores_zero():
 
 
 def test_a_forfeit_loses_the_profit_but_not_the_loss():
-    leave = Turn(actions={}, faults={}, forfeits=frozenset({0}))
-    winning, losing = new_game(), new_game()
+    leave = Turn(forfeits=frozenset({0}))
+    winning, losing = market(), market()
     winning.money, losing.money = 5000, -5000
     for game in (winning, losing):
         game.apply(leave)
@@ -164,7 +160,7 @@ def test_a_forfeit_loses_the_profit_but_not_the_loss():
 
 
 def test_a_match_that_stops_part_way_counts_the_money_and_the_battery():
-    game = new_game(usual_price=2000)
+    game = market(usual_price=2000)
     assert game.outcome().scores == (0,)
     trade(game, order("buy", 2, 20))
     game.price = 2550
