@@ -625,6 +625,127 @@ class Trades(Environment[NoConfig]):
         return {"money": self.money, "time": self.time}
 
 
+class HighLow(Environment[NoConfig]):
+    """One player guesses the next card. The state keeps the card that was turned over last."""
+
+    properties: ClassVar[Properties] = Properties(
+        name="high_low", rules_version=1, min_players=1, max_players=1
+    )
+
+    @override
+    def setup(self) -> None:
+        self.deck = list(range(20))
+        self.rng.stream("deck").shuffle(self.deck)
+        self.card = self.deck.pop()
+        self.points = 0
+        self.out = False
+
+    @override
+    def to_act(self) -> dict[int, str]:
+        return {0: "guess"}
+
+    @override
+    def observe(self, seat: int) -> dict[str, object]:
+        return {"card": self.card}
+
+    @override
+    def legal(self, seat: int) -> list[LegalAction]:
+        return [allow("higher"), allow("lower")]
+
+    @override
+    def apply(self, turn: Turn) -> None:
+        self.out = bool(turn.forfeits)
+        for action in turn.actions.values():
+            old, self.card = self.card, self.deck.pop()
+            self.points += (self.card > old) == (action["kind"] == "higher")
+            self.emit("turned", {"card": self.card})
+
+    @override
+    def is_over(self) -> bool:
+        return self.out or len(self.deck) <= 12
+
+    @override
+    def outcome(self) -> Outcome:
+        return Outcome(scores=(self.points,), reason="finished")
+
+    @override
+    def state(self) -> dict[str, object]:
+        # Nobody tells the player their points, except by the score at the end.
+        points = self.points if self.is_over() else hidden(self.points, [])
+        return {"deck": hidden(self.deck, []), "card": self.card, "points": points}
+
+
+class Memo(Trades):
+    """Takes any JSON at all, however deep."""
+
+    @override
+    def refuse(self, seat: int, action: Action) -> str | None:
+        return None if action.keys() == {"kind", "orders"} else "send only orders"
+
+    @override
+    def apply(self, turn: Turn) -> None:
+        self.time += 1
+        self.out = bool(turn.forfeits)
+
+
+class SecretOrders(Environment[NoConfig]):
+    """Two players write a secret order, one after the other. The rule for it is free."""
+
+    properties: ClassVar[Properties] = Properties(
+        name="secret_orders", rules_version=1, min_players=2, max_players=2
+    )
+
+    @override
+    def setup(self) -> None:
+        self.orders: list[object] = []
+
+    @override
+    def to_act(self) -> dict[int, str]:
+        return {len(self.orders) % 2: "order"}
+
+    @override
+    def observe(self, seat: int) -> dict[str, object]:
+        return {"mine": self.orders[seat::2], "count": len(self.orders)}
+
+    @override
+    def legal(self, seat: int) -> list[LegalAction]:
+        return [allow_any("order")]
+
+    @override
+    def default_action(self, seat: int) -> dict[str, object] | None:
+        return {"kind": "order", "count": 0}
+
+    @override
+    def refuse(self, seat: int, action: Action) -> str | None:
+        count = action.get("count")
+        good = action.keys() == {"kind", "count"} and type(count) is int and 0 <= count <= 99
+        return None if good else "send a count from 0 to 99"
+
+    @override
+    def apply(self, turn: Turn) -> None:
+        seat = len(self.orders) % 2
+        self.orders.append(turn.actions[seat]["count"] if seat in turn.actions else None)
+        if turn.forfeits:
+            self.orders = [None] * 4
+        self.emit("written", {})
+        if self.is_over():
+            self.emit("shown", {"orders": self.orders})
+
+    @override
+    def is_over(self) -> bool:
+        return len(self.orders) >= 4
+
+    @override
+    def outcome(self) -> Outcome:
+        return Outcome(scores=(0, 0), reason="written")
+
+    @override
+    def state(self) -> dict[str, object]:
+        if self.is_over():
+            return {"orders": self.orders}
+        return {"orders": [hidden(order, [i % 2]) for i, order in enumerate(self.orders)]}
+
+
 TRADE = {"kind": "orders", "orders": [{"good": "rope", "count": 1}]}
 """An example for `Trades`, because the checker cannot guess the names of the fields."""
 
@@ -638,6 +759,9 @@ MORE_CORRECT: tuple[GameClass, ...] = (
     LastStanding,
     SecretBids,
     Trades,
+    HighLow,
+    Memo,
+    SecretOrders,
 )
 
 
@@ -779,6 +903,24 @@ class CardsInDetail(Tally):
         return super().state() | {"cards": cards, "deck": hidden(self.deck, [])}
 
 
+class SeesEarlierOrders(SecretOrders):
+    """A player sees the orders of the other one, which a free rule allowed."""
+
+    @override
+    def observe(self, seat: int) -> dict[str, object]:
+        return super().observe(seat) | {"all": self.orders}
+
+
+class ReasonTells(CardsInDetail):
+    """The reason of the result says who had the highest card, which stays hidden."""
+
+    @override
+    def outcome(self) -> Outcome:
+        best = self.cards.index(max(self.cards))
+        update = {"reason": f"best_card_{best}", "detail": {}}
+        return super().outcome().model_copy(update=update)
+
+
 # Other mistakes.
 
 
@@ -852,6 +994,8 @@ MORE_BROKEN: dict[str, tuple[GameClass, ...]] = {
         LuckyDeck,
         HighestBegins,
         CardsInDetail,
+        SeesEarlierOrders,
+        ReasonTells,
     ),
     "markers": (BidsNotMarked,),
 }

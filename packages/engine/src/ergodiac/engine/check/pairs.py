@@ -5,7 +5,7 @@ It is a random draw, or an action of one player, which can be a secret from the 
 
 import json
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal, final
 
 from pydantic import JsonValue
@@ -15,7 +15,7 @@ from ergodiac.core.hidden import mask
 from ergodiac.core.legal import violation
 from ergodiac.core.models import JsonObject
 from ergodiac.core.replay import DrawRecord
-from ergodiac.engine.check.choose import Chooser, listed_action
+from ergodiac.engine.check.choose import Chooser, listed_action, mutate
 from ergodiac.engine.check.draws import Change, changed_rng, options
 from ergodiac.engine.check.table import STOP, BrokenError, Replay, Table, is_position, send
 
@@ -27,6 +27,8 @@ type Rule = Literal["secrets", "markers"]
 _TRIES = 8
 # The answer of `refuse` for a legal action.
 _ALLOWED = b'{"reason":null}'
+# How many changed actions of a free rule are tried in one match, to find a legal one.
+_CHANGES = 6
 # How far from an end of a shuffled deck counts as near.
 _NEAR = 8
 
@@ -57,12 +59,14 @@ class _Swap:
     Attributes:
         step: The number of the step, from 0.
         seat: The player.
-        action: What they do instead.
+        actions: What they could do instead. The first legal one counts.
+        free: Whether only the game can say which are legal.
     """
 
     step: int
     seat: int
-    action: JsonObject
+    actions: tuple[JsonObject, ...]
+    free: bool
 
 
 @final
@@ -76,7 +80,8 @@ class _View:
         question: The question. A player is not told the default action, so it is not in here.
         default: The default action. The runner may play it for them, so it must not depend on a
             secret.
-        events: The events, and the details of the result, which are published.
+        events: The events, and the reason and details of the result, which are published.
+        score: Their own score at the end. It may depend on secrets, and it tells them something.
     """
 
     state: str
@@ -84,6 +89,7 @@ class _View:
     question: str
     default: str
     events: str
+    score: float | None
 
 
 def _view(position: Position, seat: int) -> _View:
@@ -102,13 +108,14 @@ def _view(position: Position, seat: int) -> _View:
         if event.visible_to is None or seat in event.visible_to
     ]
     if position.outcome is not None:
-        events.append(["the result's detail", position.outcome.detail])
+        events.append(["the result", position.outcome.reason, position.outcome.detail])
     return _View(
         state=json.dumps(mask(position.state, seat)),
         asked=asked,
         question=json.dumps(question),
         default=json.dumps(default),
         events=json.dumps(events),
+        score=None if position.outcome is None else position.outcome.scores[seat],
     )
 
 
@@ -162,6 +169,10 @@ class _Pair:
         ]
         self.counted: set[Rule] = set()
         self.positions: list[Position] = []
+        # The other action, once it is known to be legal.
+        self.swapped: JsonObject | None = None
+        # The action about which `refuse` is being asked.
+        self.asking = ""
 
     def run(self, failed: list[BrokenError]) -> set[Rule]:
         """Play and compare the two matches, for as long as they are the same to some player.
@@ -188,8 +199,11 @@ class _Pair:
                     continue
                 if self.positions and not self._can_go_on():
                     break
+                sent = self._swap(command) if self._is_swap() else command
+                if sent is None:
+                    break
                 self.replay.sent += 1
-                changed = send(self.replay.side, self._command(command))
+                changed = send(self.replay.side, sent)
                 self._add(changed, same=changed == answer)
                 if not any(player.same for player in self.players):
                     break
@@ -198,18 +212,41 @@ class _Pair:
             failed.append(BrokenError(message, self.replay.steps(self._note())))
         return self.counted
 
-    def _command(self, command: bytes) -> bytes:
-        """Put the other action into the command, if this is its step."""
+    def _is_swap(self) -> bool:
+        """Whether the next step is the one in which a player does something else."""
+        return isinstance(self.change, _Swap) and len(self.positions) == self.change.step + 1
+
+    def _swap(self, command: bytes) -> bytes | None:
+        """Put another legal action into the command, if there is one."""
         change = self.change
-        if not isinstance(change, _Swap) or len(self.positions) != change.step + 1:
-            return command
+        if not isinstance(change, _Swap):
+            return None
+        legal = next(r.legal for r in self.positions[-1].requests if r.seat == change.seat)
+        for action in change.actions:
+            if not change.free or (
+                violation(action, legal) is None and self._refuse(change.seat, action) == _ALLOWED
+            ):
+                self.swapped = action
+                break
+        else:
+            return None
+        if change.free:
+            self.subject.seen.add("swapped")
         replies = [
-            reply.model_copy(update={"action": change.action})
+            reply.model_copy(update={"action": self.swapped})
             if reply.seat == change.seat
             else reply
             for reply in Step.model_validate_json(command).replies
         ]
         return Step(replies=tuple(replies)).model_dump_json().encode()
+
+    def _refuse(self, seat: int, action: JsonObject) -> bytes:
+        """Ask the second match about an action."""
+        self.asking = f"; then refuse({seat}, {json.dumps(action)})"
+        command = Refuse(seat=seat, action=action).model_dump_json().encode()
+        answer = send(self.replay.side, command)
+        self.asking = ""
+        return answer
 
     def _add(self, changed: bytes, *, same: bool) -> None:
         """Compare the next position of the two matches."""
@@ -250,8 +287,7 @@ class _Pair:
         if not free or action != default or action == request.default:
             # The first match asked `refuse` about any other action, and the second one agreed.
             return True
-        command = Refuse(seat=request.seat, action=action).model_dump_json().encode()
-        return send(self.replay.side, command) == _ALLOWED
+        return self._refuse(request.seat, action) == _ALLOWED
 
     def _same_reason(self, command: bytes, answer: bytes) -> bool:
         """Compare the answers of `refuse`.
@@ -264,7 +300,7 @@ class _Pair:
         if all(request.seat != seat for request in self.positions[-1].requests):
             return False
         self.replay.sent += 1
-        changed = send(self.replay.side, command)
+        changed = self._refuse(seat, question.action)
         if changed == answer:
             return True
         for player in self.players:
@@ -293,12 +329,17 @@ class _Pair:
                 b = changed[seat] = a if old is new else _view(new, seat)
             shown = a.state == b.state
             if player.rule == "markers":
-                player.same = (a.asked, a.question, a.events) == (b.asked, b.question, b.events)
+                player.same = (a.asked, a.question, a.events, a.score) == (
+                    b.asked,
+                    b.question,
+                    b.events,
+                    b.score,
+                )
                 if player.same:
                     self._compare_state(player, shown=shown, asked=a.asked, over=old.over)
                     if differ and (a.asked or old.over):
                         self.counted.add(player.rule)
-            elif not shown or (a != b and not moved):
+            elif not shown or (not moved and replace(a, score=None) != replace(b, score=None)):
                 # Or nothing that is hidden differs, so they were told of something public.
                 player.same = False
             else:
@@ -335,23 +376,30 @@ class _Pair:
         if player.rule == "secrets":
             message = (
                 f"Player {seat} is told something that the state hides from them. In two matches "
-                f"that look the same to them in the state, {what}. Leave the secret out of "
-                "to_act(), observe(), legal(), default_action(), refuse(), events and the result. "
-                "If the player may know it, show it to them in state()."
+                f"that look the same to them in the state, {what}. If the player may know it, "
+                "also show it to them in state(), such as the card that was just played. If not, "
+                "leave it out of to_act(), observe(), legal(), default_action(), refuse(), events "
+                "and the result."
             )
         else:
             message = (
                 f"state() shows player {seat} something that the game has not told them. In two "
                 f"matches in which they were told the same, {what}. Put hidden() around it, or "
-                "tell the player in observe() or with emit()."
+                "tell the player in observe() or with emit(). After the last step, only emit() "
+                "tells them anything."
             )
-        raise BrokenError(message, self.replay.steps(self._note()))
+        raise BrokenError(message, self.replay.steps(self._note()), player.rule)
 
     def _note(self) -> str:
+        return self._changed() + self.asking
+
+    def _changed(self) -> str:
         if isinstance(self.change, _Swap):
-            action = json.dumps(self.change.action)
-            step = self.change.step + 1
-            return f"in one of two matches, player {self.change.seat} sends {action} in step {step}"
+            seat, step = self.change.seat, self.change.step + 1
+            if self.swapped is None:
+                return f"player {seat} is about to send another action in step {step}"
+            action = json.dumps(self.swapped)
+            return f"in one of two matches, player {seat} sends {action} in step {step}"
         number = self.change.draw
         old = [draw for position in self.original.positions for draw in position.draws]
         new = [draw for position in self.positions for draw in position.draws]
@@ -360,7 +408,7 @@ class _Pair:
 
 
 def _swap(original: Table, chooser: Chooser) -> _Swap | None:
-    """Choose a player and another action for them, from the rules that list their choices."""
+    """Choose a player and other actions for them."""
     # A fault or a forfeit is public, so to change one says nothing about secrets.
     acted = [
         (step, reply.seat)
@@ -372,8 +420,22 @@ def _swap(original: Table, chooser: Chooser) -> _Swap | None:
         return None
     step, seat = chooser.one(acted)
     request = next(r for r in original.positions[step].requests if r.seat == seat)
-    listed = [rule for rule in request.legal if not rule.free]
-    return _Swap(step, seat, listed_action(chooser.one(listed), chooser)) if listed else None
+    rule = chooser.one(request.legal)
+    if not rule.free:
+        return _Swap(step, seat, (listed_action(rule, chooser),), free=False)
+    # Start from actions that were legal at some time, because most changes to them are not.
+    known = [
+        action
+        for action in (
+            *(reply.action for replies in original.replies for reply in replies),
+            *original.subject.examples,
+            *original.accepted.values(),
+        )
+        if action is not None and action["kind"] == rule.kind
+    ] or [{"kind": rule.kind}]
+    changed = [mutate(chooser.one(known), request.observation, chooser) for _ in range(_CHANGES)]
+    actions = [chooser.one(known), *changed]
+    return _Swap(step, seat, tuple(actions), free=True)
 
 
 def _place(draw: DrawRecord, chooser: Chooser) -> int:

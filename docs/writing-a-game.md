@@ -278,6 +278,11 @@ there. When a card becomes public, stop marking it. The two must agree: what the
 be something that the game has told them, in an observation or an event. The number of items in a
 hidden list is hidden as well, so give it separately if players know it.
 
+The reverse holds as well. When an event reveals a card, show that card in the state too, as a pile or
+as the last card that was played. Otherwise the checker takes the event for a leak, and somebody who
+watches the replay cannot see the card. After the last step nobody is asked again, so tell the players
+with `emit()` about anything that the last state newly shows them.
+
 Hidden means hidden from the players and from the ordinary replay. The organiser can also publish a
 copy that shows everything, so a card that nobody saw may become public after the match.
 

@@ -60,6 +60,8 @@ The runner counts the steps. After `max_steps` it sends `stop`.
 - Nothing else may reveal to a player what the state marks as hidden from them: not an observation, a
   legal rule, a default action, a reason, an event or the result, and not who is asked next.
 - The state must not show a player anything that the game has not told them.
+- If a step tells a player something that was hidden, the state after it must show it to them as well.
+  A card that is turned over is an example: keep it in the state as a pile, or as the last card.
 
 ## The checks on every answer
 
@@ -100,8 +102,8 @@ means "tested", not "proved".
 | `score` | `stop` gives a valid result after any step |
 | `forfeits` | The game goes on to its end within `max_steps` when any player forfeits at any time, and with every fault if it handles them |
 | `separate` | Matches that take turns in one process give the same bytes as matches that run alone |
-| `secrets` | If two matches look the same to a player, by the markers in the state and that player's own actions, then the player is asked at the same moments, and the observations, legal rules, default actions, reasons, events and the result's `detail` are the same |
-| `markers` | If two matches have told a player the same, by observations, legal rules, events and that player's own actions, then the state shows that player the same |
+| `secrets` | If two matches look the same to a player, by the markers in the state and that player's own actions, then the player is asked at the same moments, and the observations, legal rules, default actions, reasons, events and the result's `reason` and `detail` are the same |
+| `markers` | If two matches have told a player the same, by observations, legal rules, events, their own score and that player's own actions, then the state shows that player the same |
 | `speed` | No step takes longer than `max_step_ms` |
 
 For `secrets` and `markers`, the checker plays a match, changes one random draw or one action of one
@@ -110,7 +112,8 @@ point where the two differ for the player in the way that the rule allows. The r
 many pairs counted, because a check with none has shown nothing.
 
 If two matches differ in what a player is told but in no hidden value, they differ in something
-public, such as a roll that everybody heard. That is not a failure. So the checker cannot see a leak
+public, such as a roll that everybody heard. That is not a failure. The other action comes from the
+rules, or for a `free` rule from the examples and what `refuse` allows. So the checker cannot see a leak
 of a secret that the state does not hold.
 
 These it also cannot see, or sees only by chance:
@@ -120,4 +123,7 @@ These it also cannot see, or sees only by chance:
 - a mistake in a `free` rule behind an action that was never tried. The checker needs examples of real
   actions, and a game in which it found none that `refuse` allows, except the default, does not pass;
 - what the state shows to a player who is never asked again, before the end of the match;
+- what the result of a match that was stopped early reveals. The match is then over;
+- settings other than the ones that it was given;
+- whether the scores make sense, such as a player who gains by leaving;
 - a method that never returns. The checker then waits for ever, so stop it from outside.

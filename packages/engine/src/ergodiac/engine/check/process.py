@@ -128,6 +128,8 @@ class Again:
         self._game = game
         self._played: Sequence[Table] = ()
         self.missing: str | None = None
+        # Whether a new process should have found the game but could not load it.
+        self.failed = False
         self._processes: list[subprocess.Popen[bytes]] = []
         if game.__module__ == "__main__" or "<locals>" in game.__qualname__:
             self.missing = (
@@ -217,6 +219,7 @@ class Again:
                 continue
             if answer.missing is not None:
                 self.missing = f"a new process could not import the game: {answer.missing}"
+                self.failed = True
             elif not answer.described:
                 message = "the game describes itself differently in a new process"
                 raise GameError(message)

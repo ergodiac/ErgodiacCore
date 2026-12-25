@@ -66,7 +66,8 @@ def _wrong_rule(table: Table, error: GameError) -> BrokenError | None:
         return None
     message = (
         f"legal() allowed an action that the game could not apply: {error}. "
-        "Correct the rule in legal(), or make apply() accept the action."
+        "Correct the rule in legal(), or make apply() accept the action. If several players act in "
+        "the step, their actions must also work together."
     )
     return BrokenError(message, table.steps())
 
