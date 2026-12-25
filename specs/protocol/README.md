@@ -1,0 +1,294 @@
+# Bot protocol
+
+How the engine and a bot talk to each other. It is all you need to write a bot in any language.
+[`example.jsonl`](example.jsonl) is a whole match as one bot sees it, with one
+`{"from": ..., "message": ...}` object on each line.
+
+The key words "must" and "must not" are requirements. This is protocol version `1`.
+
+Optional fields and message types may be added to what the engine sends without changing the
+version. A bot must send only the fields and messages that this version defines. A new field for
+bots needs a new version, or an offer in `hello`.
+
+## Lines
+
+The engine starts the bot as a program. It writes to the bot's standard input and reads the bot's
+standard output.
+
+- Each message is one JSON object on one line, in UTF-8 without a byte order mark, ending in `\n`.
+  `\r\n` is accepted.
+- A line from the engine has at most 1,048,576 bytes, including its ending.
+- A line from a bot has at most 65,536 bytes, including its ending, unless the competition says
+  otherwise. It has at most 10,000 values, which the engine checks by counting the characters `,`,
+  `[` and `{`, including those inside strings.
+- `type` names the message. `kind` names an action or an event.
+- Times are in milliseconds, in fields that end in `_ms`.
+- Standard error is for the bot's own logs. The engine never reads it as messages.
+
+The engine is strict with what a bot sends. Besides JSON's own rules, a line from a bot must not
+have:
+
+- a field that this document does not list, or a value of the wrong type (`"3"` is not a number);
+- the same key twice in one object;
+- an integer outside -9007199254740991 to 9007199254740991, or a number too large for a double;
+- half of a surrogate pair, such as `"\ud800"`;
+- lists and objects nested more than 32 deep, counting the message itself;
+- a key that starts with `$` anywhere in `action`. Such keys are reserved.
+
+### Limits for games
+
+What a game puts into a message must fit in it: its settings, observations, legal actions and event
+payloads. The engine refuses to write a message that has:
+
+- more than 1,048,576 bytes on its line. Characters outside ASCII are written as escapes such as
+  `\u00e9`, which are longer;
+- an integer outside -9007199254740991 to 9007199254740991, `NaN` or an infinite number;
+- half of a surrogate pair.
+
+A list of `options` or `items` has at most 1,000 values.
+
+## A match
+
+```text
+engine                              bot
+  | ---- hello ---------------------> |
+  | <--------------------- ready ---- |   within clock.handshake_ms
+  |                                   |
+  | ---- event ---------------------> |   zero or more
+  | ---- act, id 1 -----------------> |
+  | <-------------- action, id 1 ---- |   within time_ms, then bank_ms
+  |      ...                          |
+  | ---- end -----------------------> |
+  | ---- closes the bot's input ----> |
+  |                                   |   the bot exits
+```
+
+The bot runs for the whole match, so it can load a model once and remember what it has seen. It must
+write only in answer to `hello` and `act`, except that it may send `error` at any time. If its input
+closes, the match is over for it and it must exit.
+
+## Messages from the engine
+
+### `hello`
+
+| Field | Type | Meaning |
+|---|---|---|
+| `protocol` | integer | The protocol version. A bot that does not know it answers with `error`. |
+| `match_id` | string | The match's identifier. |
+| `game` | object | `name` and `version`, which are strings, and `rules_version`, an integer that goes up when the rules change. |
+| `seat` | integer | This bot's player number, from 0. |
+| `players` | integer | The number of players. |
+| `seed` | string | This bot's own seed: 64 lower-case hexadecimal digits. |
+| `config` | object | The game's settings. |
+| `clock` | object | The time limits. See [Time](#time). |
+| `observation` | string | `complete` or `recent`. |
+
+```json
+{"type":"hello","protocol":1,"match_id":"example-1","game":{"name":"high_bid","version":"0.1.0","rules_version":1},"seat":0,"players":2,"seed":"8c1f0e6b5d2a49733b90c4de17fa8265049be3d1c7a65f2810d4b39e6c7f5a12","config":{"rounds":3},"clock":{"mode":"wall_clock","handshake_ms":5000,"per_move_ms":200,"bank_ms":2000},"observation":"recent"}
+```
+
+A bot that takes its random choices from `seed` is easier to debug, because it plays the same way
+again. The seed says nothing about the game's hidden information or the other bots' seeds.
+
+`observation` says what a bot must remember:
+
+- `complete`: every `act` repeats everything the player may know, so the game sends no events.
+- `recent`: the engine sends `event` messages with what happened since the player's last request.
+
+Notices from the engine, whose kinds start with `ergodiac.`, are sent as `event` messages in both
+cases. The bot must remember what it needs from them.
+
+### `act`
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | integer | The request's number. It increases within the match. |
+| `step` | integer | The step of the match, from 0. |
+| `phase` | string | The game's name for this part of the turn. |
+| `observation` | object | What the player sees. The game documents it. |
+| `legal` | list | The actions that are legal now. It is never empty. |
+| `time_ms` | integer | The allowance for this move. |
+| `bank_ms` | integer | What is left in the bank. |
+
+```json
+{"type":"act","id":1,"step":0,"phase":"bid","observation":{"round":1,"hand":[3,7,9],"coins":5},"legal":[{"kind":"pass"},{"kind":"bid","fields":{"amount":{"min":1,"max":5},"card":{"options":[3,7,9]}}}],"time_ms":200,"bank_ms":2000}
+```
+
+Each entry of `legal` has a `kind`, and allows an action with that `kind` and exactly the entry's
+`fields`. An entry without `fields` allows only the `kind`. One `kind` can have several entries, and
+the action must match one of them. Each field has one of these rules:
+
+| Rule | The value is |
+|---|---|
+| `{"min": 0, "max": 9}` | An integer in the range. With `step`, it is `min` plus a multiple of `step`. With `"integer": false`, it is any number in the range. |
+| `{"options": [...]}` | One of the listed values, which can be any JSON. |
+| `{"items": [...], "max_items": 3}` | A list of listed values, with `min_items` (0 if absent) to `max_items` items. An item appears once at most, unless `"repeats": true`. |
+
+An entry with `"free": true` allows any fields. The game documents what it accepts.
+
+An integer must be written as one: `5`, not `5.0`.
+
+A bot must ignore an entry that it does not understand, such as one with an unknown kind of rule,
+and choose another. A new kind of rule is announced by a new `protocol` number.
+
+### `event`
+
+| Field | Type | Meaning |
+|---|---|---|
+| `events` | list | What happened, in order. Each has a `kind` (string) and a `payload` (object). |
+
+```json
+{"type":"event","events":[{"kind":"revealed","payload":{"bids":[2,1],"winner":0}}]}
+```
+
+The bot must not answer. The game documents its kinds. Kinds that start with `ergodiac.` come from
+the engine:
+
+| Kind | Payload |
+|---|---|
+| `ergodiac.invalid` | The engine used something other than the bot's reply. `request_id`: the request. `code`: the [failure](#failures), such as `timeout` or `invalid`. `reason`: an explanation of it, built only from `legal` and what the bot itself did. `applied`: the action used instead, or `null`. |
+
+`ergodiac.invalid` is sent whenever the engine used something other than the bot's reply, including
+after a timeout, and whether `observation` is `complete` or `recent`.
+
+### `end`
+
+| Field | Type | Meaning |
+|---|---|---|
+| `score` | number | This player's score. The game says whether higher or lower is better. |
+| `rank` | integer or null | This player's rank, where 1 is best. `null` if the game gives no ranks. |
+| `reason` | string | Why the match ended. |
+| `forfeited` | boolean | Whether this player forfeited. |
+
+```json
+{"type":"end","score":2.0,"rank":1,"reason":"rounds_played","forfeited":false}
+```
+
+The bot must exit without answering. The engine stops a bot that does not.
+
+A player who is out of the game early gets `end` only when the match ends. Until then its bot waits,
+and gets no more requests.
+
+## Messages from the bot
+
+The text in `name`, `sdk` and `message` is untrusted. Whoever logs or shows it must escape control
+characters, which could otherwise change what a terminal displays.
+
+### `ready`
+
+| Field | Type | Meaning |
+|---|---|---|
+| `name` | string or null, optional | A name for logs, up to 64 characters. |
+| `sdk` | string or null, optional | The library that the bot uses, up to 64 characters. |
+
+`null` means the same as leaving the field out: not given.
+
+```json
+{"type":"ready","name":"careful","sdk":"python/0.1.0"}
+```
+
+### `action`
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | integer | The `id` of the `act` that this answers. |
+| `action` | object | The action, with a `kind` (string) and the fields that `legal` lists for it. |
+
+```json
+{"type":"action","id":1,"action":{"kind":"bid","amount":2,"card":7}}
+```
+
+### `error`
+
+| Field | Type | Meaning |
+|---|---|---|
+| `message` | string | What went wrong, up to 1,000 characters. |
+
+```json
+{"type":"error","message":"this bot speaks protocol 1 only"}
+```
+
+The engine treats it as a crash. Longer explanations belong in the log.
+
+## Time
+
+`clock` has these fields:
+
+| Field | Meaning |
+|---|---|
+| `mode` | `wall_clock`: time that passes. `cpu_time`: time that the bot's processes spend computing. `wall_clock` if absent. |
+| `handshake_ms` | The time to start and send `ready`. |
+| `per_move_ms` | The allowance for each move. |
+| `bank_ms` | Extra time for the whole match. |
+
+A move uses its own allowance first, and unused allowance is lost. Any time over it comes out of the
+bank, which is never refilled. A move is late when both are used up.
+
+With 200 ms for each move and 2,000 ms in the bank, a move that takes 350 ms leaves 1,850 ms.
+
+The engine measures the time, so it includes the time to deliver the messages. Leave a margin.
+
+## Simultaneous moves
+
+Several players can have a request in the same `step`. The engine then sends every `act` of the step
+before it reads any reply. It shows no reply to anyone until each one is in or late. Answering first
+gives no advantage and reveals nothing.
+
+## Failures
+
+| Failure | Cause |
+|---|---|
+| `timeout` | No `ready` in time, or no action in time. |
+| `invalid` | The action is not one that `legal` allows. |
+| `protocol` | The bot sent a line that is not a valid message, or a message that was not asked for. |
+| `crash` | The program exited during the match, or sent `error`. |
+| `limit_exceeded` | The bot used more memory or another resource than it was allowed. |
+
+- There is no second chance after an illegal reply, even if time is left.
+- An `action` with the `id` of an earlier request is dropped, and the engine keeps waiting. It is
+  usually a late answer.
+- A second reply to the current `id` is a message that was not asked for, so it is a `protocol`
+  failure.
+- After a `protocol` failure the match goes on for that bot, unless the game or the competition
+  removes it.
+- The game's own rules decide the consequence, such as a default action or a forfeit. If they do not
+  say, the competition's settings decide.
+
+A line that is not a valid message has one of these codes, with a reason that the bot's author can be
+shown:
+
+| Code | The line |
+|---|---|
+| `too_long` | has too many bytes or too many values. |
+| `not_utf8` | is not UTF-8. |
+| `not_json` | is not one JSON value. |
+| `duplicate_key` | has an object with the same key twice. |
+| `bad_number` | has a number that is out of range, `NaN` or `Infinity`. |
+| `bad_text` | has half of a surrogate pair. |
+| `too_deep` | is nested too deeply. |
+| `not_a_message` | is JSON, but not a message from this document. |
+
+If several apply, the engine reports any one of them.
+
+## What a bot must ignore
+
+A newer engine may send more than this document lists. A bot must ignore, without failing:
+
+- a field that it does not know, at any level;
+- a message with a `type` that it does not know;
+- an event with a `kind` that it does not know;
+- an entry of `legal` that it does not understand. It chooses another.
+
+A bot must also accept new values in strings such as `phase` and `reason`.
+
+## Keep standard output clean
+
+Every line on standard output is read as a message, so one forgotten debugging `print` is a
+`protocol` failure.
+
+- Write logs to standard error.
+- At the start, keep a private handle to standard output for messages, and point the usual one at
+  standard error. Then `print`, and libraries that write by themselves, do no harm.
+- Flush after every message. Many languages hold back output that goes to a pipe, and the engine
+  then sees no reply and reports a `timeout`.
+- Read one line at a time. A loop that waits for the end of the input before it starts never answers.
