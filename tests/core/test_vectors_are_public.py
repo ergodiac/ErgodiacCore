@@ -18,7 +18,22 @@ TEXT = (ROOT / "specs/random/vectors.json").read_text(encoding="utf-8")
 # The first byte of each master seed, and the match's stream. Each later byte is 7 more.
 MATCHES = [(0x00, "deck"), (0x01, "dice.main"), (0xFF, "a_0")]
 SEATS = [0, 1, 10]
-OPERATIONS = {"random", "randint", "choice", "shuffle", "sample"}
+# The calls are written here as well, so that no value in the file is taken on trust.
+OPERATIONS = [
+    ("random", []),
+    ("randint", [1, 6]),
+    ("randint", [-3, 3]),
+    ("randint", [5, 5]),
+    ("randint", [0, 2**53 - 1]),
+    ("randint", [-(2**52) + 1, 2**52]),
+    ("randint", [0, 6 * 10**15]),
+    ("choice", [13]),
+    ("shuffle", [54]),
+    ("shuffle", [1]),
+    ("sample", [10, 4]),
+    ("sample", [3, 0]),
+    ("random", []),
+]
 
 
 def unique(pairs):
@@ -37,14 +52,10 @@ def draws(game_seed, stream, count):
     return [str(draw) for draw in struct.unpack_from(f"<{count}Q", stream_bytes)]
 
 
-def operations(game_seed, entries):
-    """Run the listed calls again. Only the call is taken from the file, never the result."""
+def operations(game_seed, stream):
     rng = Rng(GameSeed(game_seed))
-    for entry in entries:
-        op, args = entry["op"], entry["args"]
-        assert op in OPERATIONS
-        assert all(type(arg) is int for arg in args)
-        call = getattr(rng.stream(entry["stream"]), op)
+    for op, args in OPERATIONS:
+        call = getattr(rng.stream(stream), op)
         if op in {"random", "randint"}:
             call(*args)
         else:
@@ -55,10 +66,9 @@ def operations(game_seed, entries):
     ]
 
 
-def match(first, stream, given):
+def match(first, stream):
     master = MasterSeed(bytes((first + 7 * i) % 256 for i in range(32)).hex())
     game = master.game_seed()
-    assert {entry["stream"] for entry in given["operations"]} == {stream}
     return {
         "master_seed": master.hex,
         "game_seed": game.hex,
@@ -66,17 +76,14 @@ def match(first, stream, given):
         "stream": stream,
         "stream_key": game.stream_key(stream).hex(),
         "first_draws": draws(game.hex, stream, 20),
-        "operations": operations(game.hex, given["operations"]),
+        "operations": operations(game.hex, stream),
     }
 
 
 def test_every_value_is_rebuilt_from_public_inputs():
     given = json.loads(TEXT, object_pairs_hook=unique)
     counting, tail = bytes(range(32)), (0x09000000, 0x4A000000, 0)
-    matches = [
-        match(first, stream, entry)
-        for (first, stream), entry in zip(MATCHES, given["matches"], strict=True)
-    ]
+    matches = [match(first, stream) for first, stream in MATCHES]
     game_seed, stream, args = matches[0]["game_seed"], "r8478", [0, 9002803354665471]
     expected = {
         "algorithm": "chacha12",
