@@ -27,3 +27,22 @@ forbidden_modules =
     ergodiac.engine
     ergodiac.games.kaboom
     ergodiac.viewers
+
+[importlinter:contract:runner]
+name = The runner and the viewers never see a game's own objects, only what crosses the boundary
+type = forbidden
+source_modules =
+    ergodiac.engine
+    ergodiac.viewers
+forbidden_modules =
+    ergodiac.core.env
+    ergodiac.core.local
+; The checker tests games, so it is the one part that runs them itself.
+ignored_imports =
+    ergodiac.engine.check -> ergodiac.core.env
+    ergodiac.engine.check -> ergodiac.core.env.*
+    ergodiac.engine.check -> ergodiac.core.local
+    ergodiac.engine.check.* -> ergodiac.core.env
+    ergodiac.engine.check.* -> ergodiac.core.env.*
+    ergodiac.engine.check.* -> ergodiac.core.local
+unmatched_ignored_imports_alerting = none

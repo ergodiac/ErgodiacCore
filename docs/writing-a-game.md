@@ -1,0 +1,302 @@
+# Writing a game
+
+A game is one Python class. You answer eight questions about it, and the library does the rest: it
+asks the bots, checks their replies, writes the replay and stops games that go wrong.
+
+You need Python and `ergodiac-core`. You do not need to know how bots run or how messages are sent.
+
+## A whole game
+
+Two players take turns to take one to three stones. Whoever takes the last stone wins. This is
+[`examples/take_stones.py`](../examples/take_stones.py).
+
+```python
+from pydantic import Field
+
+from ergodiac.core.env import (
+    Environment,
+    InputModel,
+    LegalAction,
+    Outcome,
+    Properties,
+    Turn,
+    allow,
+    integer,
+)
+
+
+class TakeStonesConfig(InputModel):
+    """The settings that an organiser can change."""
+
+    stones: int = Field(default=15, ge=1, le=1000, description="Stones on the table at the start.")
+    most: int = Field(default=3, ge=1, le=100, description="The most that a player may take.")
+
+
+class TakeStones(Environment[TakeStonesConfig]):
+    """One match."""
+
+    properties = Properties(name="take_stones", rules_version=1, min_players=2, max_players=2)
+
+    def setup(self) -> None:
+        self.stones = self.config.stones
+        self.turn = self.rng.stream("first_player").randint(0, 1)
+        self.winner: int | None = None
+
+    def to_act(self) -> dict[int, str]:
+        return {self.turn: "take"}
+
+    def observe(self, seat: int) -> dict[str, object]:
+        return {"stones": self.stones}
+
+    def legal(self, seat: int) -> list[LegalAction]:
+        return [allow("take", count=integer(1, min(self.config.most, self.stones)))]
+
+    def apply(self, turn: Turn) -> None:
+        if turn.forfeits:
+            self.winner = 1 - self.turn
+            return
+        count = turn.actions[self.turn]["count"]
+        self.stones -= count
+        self.emit("taken", {"player": self.turn, "count": count})
+        if self.stones == 0:
+            self.winner = self.turn
+        self.turn = 1 - self.turn
+
+    def is_over(self) -> bool:
+        return self.winner is not None
+
+    def outcome(self) -> Outcome:
+        if self.winner is None:
+            return Outcome(scores=(0.5, 0.5), reason="unfinished")
+        return Outcome(scores=(1 - self.winner, self.winner), reason="last_stone")
+
+    def state(self) -> dict[str, object]:
+        return {"stones": self.stones, "turn": self.turn}
+```
+
+## The eight questions
+
+| Method | Question |
+|---|---|
+| `setup()` | How does a match start? |
+| `to_act()` | Who must act now, and what are they asked for? |
+| `observe(seat)` | What does this player see? |
+| `legal(seat)` | What may this player do? |
+| `apply(turn)` | What happens when they do it? |
+| `is_over()` | Has the game ended? |
+| `outcome()` | What is each player's score? |
+| `state()` | What is the whole state, for viewers and replays? |
+
+A match goes like this. `setup` runs once. Then, until `is_over()` is true, the library asks
+`to_act`, `observe` and `legal`, sends the requests to the bots, checks the replies, and calls
+`apply`.
+
+**Only `setup` and `apply` change the match.** The other six answer a question about it. They may be
+called at any time and more than once, so they must not change anything, draw random values, or call
+`emit` or `debug`.
+
+Each match gets its own object. Keep everything about the match in `self`, and nothing in global
+variables or class attributes. Many matches can run side by side in one process.
+
+## What the library gives you
+
+| Name | What it is |
+|---|---|
+| `self.config` | The settings of this match |
+| `self.players` | The number of players. Seats are numbered from 0 |
+| `self.rng` | Random values. See below |
+| `self.emit(kind, payload, visible_to=...)` | Announces that something happened |
+| `self.debug(text)` | Leaves a message that only the organiser sees |
+
+You cannot write your own `__init__`. Use `setup`.
+
+### Settings
+
+Put the settings in a class based on `InputModel`, and name it in the brackets after `Environment`.
+Give each one a default, limits and a description. `Field` comes from
+[pydantic](https://docs.pydantic.dev/). An organiser's mistake then gets a clear message before the
+match starts. A setting that depends on another can be checked with pydantic's `model_validator`.
+
+A game without settings uses `Environment[NoConfig]`.
+
+### Random values
+
+Draw every random value from `self.rng`, never from Python's `random`. The same seed must always give
+the same match.
+
+```python
+deck = list(range(52))
+self.rng.stream("deck").shuffle(deck)
+roll = self.rng.stream("dice").randint(1, 6)  # both ends are included
+```
+
+A stream also has `random()`, `choice(items)` and `sample(items, k)`. Use a different name for each
+purpose. Then a change to one does not alter the others.
+
+Do not loop over a `set` in a way that affects the match, because its order can differ between runs.
+Do not use the time, files or the network.
+
+### Plain data
+
+Whatever you return from `observe` and `state`, or give to `emit`, must be plain data: numbers, text,
+`True`, `False`, `None`, lists, tuples, and dictionaries whose keys are text. Sets, dates and NumPy
+numbers are refused, with a message that says where they are. So are keys that start with `$`,
+numbers that are not finite, and whole numbers beyond 2^53 - 1.
+
+## Who acts
+
+`to_act` returns the phase for each player who must act. The phase is a short name for what is being
+asked, such as `bid`, so that a bot knows which question it is answering.
+
+- **Turns:** return one player, as in `{self.turn: "take"}`.
+- **Everybody at once:** return several, as in `{0: "bid", 1: "bid"}`. None of them sees another's
+  action first, and `apply` gets all the actions together.
+- **A turn with several parts:** ask the same player again with another phase, such as `draw` and
+  then `discard`.
+
+Until the game is over, somebody must always act. Never ask a player who has forfeited.
+
+## Legal actions
+
+An action is an object with a `kind` and the fields that you list. `legal` returns at least one rule:
+
+| Rule | Allows, for example |
+|---|---|
+| `allow("fold")` | `{"kind": "fold"}` |
+| `allow("bid", amount=integer(0, 5))` | `{"kind": "bid", "amount": 3}` |
+| `allow("bid", amount=integer(0, 100, step=5))` | Only multiples of 5 |
+| `allow("price", at=number(0, 1.5))` | Any number in the range, such as `0.75` |
+| `allow("play", card=one_of(hand))` | One of the listed values |
+| `allow("discard", cards=some_of(hand, at_least=1, at_most=3))` | A list of different values |
+| `allow_any("orders")` | Any fields at all. See below |
+
+The library checks each reply before your game sees it, so `apply` never gets an illegal action. For
+the same reason, everything that `legal` allows must work in `apply`. An action must have every field
+in its rule and no others.
+
+The rules are sent to the player, so they must not reveal anything hidden.
+
+**When the choices cannot be listed**, such as a list of orders, use `allow_any("orders")` and define
+`refuse`. It gets the raw action, in which only `kind` has been checked, and returns why the action is
+illegal, or `None` if it is fine. Check everything there, including the type of each field, because
+the action comes straight from a bot.
+
+```python
+def refuse(self, seat, action):
+    if not isinstance(action.get("orders"), list):
+        return "orders must be a list"
+    return None
+```
+
+## Applying a turn
+
+`turn` tells you what became of every player who was asked. Each is in exactly one of these:
+
+| Field | Meaning |
+|---|---|
+| `turn.actions` | The action of each player who has one, by seat |
+| `turn.forfeits` | The players who are out of the match from now on |
+| `turn.faults` | The players whose bot failed, and how. Always empty unless you set `handles_faults` |
+
+**Every game must deal with forfeits**, and you decide how they are punished. In a game for two, the
+other player usually wins. In a larger one, play may go on without them.
+
+When a bot is late, crashes or sends an illegal action, the competition's settings normally decide:
+the library uses a default action, or the player forfeits. Your game sees only the result. The
+default action is the first legal one, with the lowest value in each field. Replace
+`default_action(seat)` if that is a bad choice, or return `None` if there is no safe one.
+
+If your rules have their own penalty for a failed bot, set `handles_faults=True` in the properties.
+`turn.faults` then holds `timeout`, `invalid`, `crash`, `protocol` or `limit_exceeded` for that
+player, and `apply` decides what happens.
+
+## Events
+
+`emit` announces something that happened, for the replay and for bots that follow events:
+
+```python
+self.emit("bid_made", {"player": 0, "amount": 3})
+self.emit("card_peeked", {"card": 7}, visible_to=[1])
+```
+
+A `kind` uses small letters, digits and `_`. If a public action happens, emit it: a replay that is
+published during a match does not show the players' own actions.
+
+## Hidden information
+
+Two methods must be right, or your game leaks secrets.
+
+- **`observe(seat)`** returns only what that player may know. Leave the rest out.
+- **`state()`** returns everything. Put `hidden(value, seats)` around each value that some player may
+  not know, with the players who do know it. Use `hidden(value, [])` if nobody does, as for a deck.
+
+```python
+def state(self):
+    return {
+        "hands": [hidden(hand, [seat]) for seat, hand in enumerate(self.hands)],
+        "deck": hidden(self.deck, []),
+        "pile": self.pile,
+    }
+```
+
+When a card becomes public, stop marking it. The two must agree: what the state shows a player should
+be something that the game has told them, in an observation or an event. The number of items in a
+hidden list is hidden as well, so give it separately if players know it.
+
+## The score
+
+`outcome` returns a score for each player, in seat order:
+
+```python
+Outcome(scores=(3, -1), reason="all_rounds_played")
+```
+
+- `scores` is a tuple, so write `tuple(self.points)` for a list. A higher score is better, unless the
+  properties say `higher_score_wins=False`.
+- `ranks` is optional: `ranks=(1, 2, 2, 4)`, where equal players share a rank and the next is skipped.
+- `reason` is a short name in small letters.
+- `detail` can hold more plain data. It is published, so it must not hold secrets.
+
+**It must work at any time after `setup`**, because a match can be stopped early, for example at
+`max_steps`. Score the position as it stands. The library adds the players who forfeited.
+
+## The properties
+
+| Property | Meaning |
+|---|---|
+| `name` | A short name in small letters |
+| `rules_version` | Raise it by one whenever a change could alter a match |
+| `min_players`, `max_players` | How many can play |
+| `higher_score_wins` | `True` unless a low score is better |
+| `handles_faults` | `True` if `apply` has its own rule for a failed bot |
+| `max_steps` | When play stops. The default is 10,000 |
+| `max_step_ms` | The time that your code may take for one step. The default is 1000 |
+| `max_bytes` | The most data that your game may send for one step. The default is 262,144 |
+
+A game that breaks a rule or a limit voids the match, and no bot is blamed.
+
+You can also set `Observation` to a class based on `OutputModel`. Each observation is then checked
+against it, and its format is published, which helps the authors of bots.
+
+## Try it
+
+`connect` runs a game in your own process, with every check on:
+
+```python
+from ergodiac.core.boundary import Reply
+from ergodiac.core.local import connect
+from ergodiac.core.seeds import MasterSeed
+
+host = connect(TakeStones, {"stones": 5})
+position = host.start(2, MasterSeed.generate().game_seed())
+while not position.over:
+    for request in position.requests:
+        print(request.seat, request.observation, request.legal)
+    # The default action is always legal, so it makes the simplest player.
+    position = host.step([Reply(seat=r.seat, action=r.default) for r in position.requests])
+print(position.outcome)
+```
+
+`host.problem(seat, action)` says what is wrong with an action of your own, and
+`Reply(seat=0, forfeit=True)` tries a forfeit. A mistake in your game raises `GameError`, which names
+the method and keeps the original error.

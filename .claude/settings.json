@@ -13,6 +13,7 @@
       "Edit(/.importlinter)",
       "Edit(/clippy.toml)",
       "Edit(/deny.toml)",
+      "Edit(/examples/pyrightconfig.json)",
       "Edit(/packages/cli/pyrightconfig.json)",
       "Edit(/packages/core/pyrightconfig.json)",
       "Edit(/packages/engine/pyrightconfig.json)",
