@@ -1,0 +1,22 @@
+[package]
+name = "ergodiac-native-py"
+description = "Python bindings for ergodiac-native-core. No logic of its own."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+# An extension module cannot link a test binary. Its tests run from Python.
+doctest = false
+test = false
+
+[dependencies]
+ergodiac-native-core = { path = "../native-core" }
+pyo3.workspace = true
+
+[lints]
+workspace = true
