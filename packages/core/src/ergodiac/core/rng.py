@@ -108,8 +108,8 @@ class Stream:
         """Return an integer from `a` to `b`, including both, each equally likely.
 
         Args:
-            a: The smallest result, at least -2**53.
-            b: The largest result, at most 2**53.
+            a: The smallest result, at least -(2**53 - 1).
+            b: The largest result, at most 2**53 - 1.
 
         Returns:
             The integer.
@@ -121,8 +121,8 @@ class Stream:
         if type(a) is not int or type(b) is not int:
             message = "randint needs integers"
             raise TypeError(message)
-        if not (-_LIMIT <= a <= b <= _LIMIT and b - a < _LIMIT):
-            message = f"randint needs a <= b, within 2**53, not {a} and {b}"
+        if not (-_LIMIT < a <= b < _LIMIT and b - a < _LIMIT):
+            message = f"randint needs a <= b, within 2**53 - 1, not {a} and {b}"
             raise ValueError(message)
         value = a + self._below(b - a + 1)
         self._note("randint", (a, b), value)

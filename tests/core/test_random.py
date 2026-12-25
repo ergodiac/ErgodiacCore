@@ -90,9 +90,9 @@ def test_streams_do_not_affect_each_other(seed, order):
         assert values == [alone.random() for _ in values]
 
 
-@given(seeds, st.integers(-(2**53), 2**53), st.integers(0, 2**53 - 1))
+@given(seeds, st.integers(1 - 2**53, 2**53 - 1), st.integers(0, 2**53 - 1))
 def test_randint_stays_in_range(seed, a, width):
-    b = min(a + width, 2**53)
+    b = min(a + width, 2**53 - 1)
     assert a <= Rng(seed).stream("x").randint(a, b) <= b
 
 
@@ -131,7 +131,7 @@ def test_the_record_of_a_shuffle_holds_positions_not_items():
     [
         lambda stream: stream.shuffle((1, 2, 3)),
         lambda stream: stream.randint(0.5, 3.2),
-        lambda stream: stream.sample([1, 2], True),  # noqa: FBT003
+        lambda stream: stream.sample([1, 2], k=True),
         lambda stream: stream.sample([1, 2], 1.0),
     ],
 )
@@ -168,8 +168,9 @@ def test_the_record_keeps_the_order_of_calls_across_streams():
     "call",
     [
         lambda stream: stream.randint(2, 1),
-        lambda stream: stream.randint(0, 2**53),
-        lambda stream: stream.randint(-(2**53) - 1, 0),
+        lambda stream: stream.randint(1, 2**53),
+        lambda stream: stream.randint(-(2**53), -1),
+        lambda stream: stream.randint(-1, 2**53 - 1),
         lambda stream: stream.choice([]),
         lambda stream: stream.sample([1, 2], 3),
         lambda stream: stream.sample([1, 2], -1),
