@@ -37,6 +37,8 @@ __all__ = ["GameSide", "connect", "new_game"]
 
 _MAX_DETAIL = 500
 _PHASE = re.compile(r"[a-z][a-z0-9_]{0,63}")
+# An answer cannot contain itself, because `plain` has copied it.
+_ENCODER = json.JSONEncoder(separators=(",", ":"), allow_nan=False, check_circular=False)
 
 
 def _require(condition: bool, message: str) -> None:  # noqa: FBT001  # reason: it reads like an assertion
@@ -112,7 +114,7 @@ class GameSide:
         """
         answer = self._answer(COMMANDS.validate_json(command))
         try:
-            return json.dumps(answer, separators=(",", ":"), allow_nan=False).encode()
+            return _ENCODER.encode(answer).encode()
         except ValueError:
             message = "NaN and infinity are not plain data"
             raise GameError(message) from None
