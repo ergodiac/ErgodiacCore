@@ -6,7 +6,7 @@ and the reply, never hidden information.
 """
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Annotated, Self, final
 
@@ -36,7 +36,8 @@ class Violation:
     """Why an action is illegal.
 
     Attributes:
-        code: `unknown_kind`, `missing_field`, `unknown_field` or `bad_value`.
+        code: `unknown_kind`, `missing_field`, `unknown_field` or `bad_value`. Or `refused`, if the
+            game's own `refuse` method found the problem.
         field: The field at fault. None for `unknown_field`, because that name is the bot's own
             text. `reason` shows it safely.
         reason: The same in words, for the bot's author. It is printable ASCII.
@@ -63,6 +64,15 @@ def _same(a: JsonValue, b: JsonValue) -> bool:
 
 def _find(value: JsonValue, choices: Sequence[JsonValue]) -> int | None:
     return next((i for i, choice in enumerate(choices) if _same(choice, value)), None)
+
+
+def _key(value: JsonValue) -> Hashable:
+    """Make a key for a dictionary. Two keys are equal exactly when `_same` says the values are."""
+    if isinstance(value, list):
+        return ("list", tuple(map(_key, value)))
+    if isinstance(value, dict):
+        return ("dict", frozenset((name, _key(item)) for name, item in value.items()))
+    return (isinstance(value, bool), value)
 
 
 class Number(InputModel):
@@ -141,13 +151,13 @@ class Items(InputModel):
         items: The different values allowed in the list. Name equal cards by their places. It may be
             empty if the list may be.
         min_items: The shortest list allowed.
-        max_items: The longest list allowed.
+        max_items: The longest list allowed, which is at most 1000.
         repeats: Whether a value may appear more than once.
     """
 
     items: Choices
     min_items: Annotated[int, Field(ge=0)] = 0
-    max_items: Annotated[int, Field(ge=0)]
+    max_items: Annotated[int, Field(ge=0, le=1000)]
     repeats: bool = False
 
     @model_validator(mode="after")
@@ -155,7 +165,7 @@ class Items(InputModel):
         if self.min_items > self.max_items:
             message = "min_items is more than max_items"
             raise ValueError(message)
-        if len({json.dumps(item, sort_keys=True) for item in self.items}) < len(self.items):
+        if len({_key(item) for item in self.items}) < len(self.items):
             message = "items must be different"
             raise ValueError(message)
         most = self.max_items if self.repeats and self.items else len(self.items)
@@ -177,10 +187,12 @@ class Items(InputModel):
             return "is not a list"
         if not self.min_items <= len(value) <= self.max_items:
             return f"does not have {self.min_items} to {self.max_items} items"
-        found = [_find(item, self.items) for item in value]
-        if None in found:
+        # Comparing each pair would let one long reply take a large part of a second.
+        allowed = {_key(item) for item in self.items}
+        found = {_key(item) for item in value}
+        if not found <= allowed:
             return "has an item that is not one of the options"
-        if not self.repeats and len(set(found)) < len(found):
+        if not self.repeats and len(found) < len(value):
             return "has the same item twice"
         return None
 
@@ -193,8 +205,8 @@ class LegalAction(InputModel):
     - `{"kind": "draw"}` allows only that action.
     - `{"kind": "bid", "fields": {"amount": {"min": 0, "max": 5}}}` allows
       `{"kind": "bid", "amount": 3}`.
-    - `{"kind": "order", "free": true}` allows any fields. The game's published action format still
-      applies. Use it only when listing the choices is not practical.
+    - `{"kind": "order", "free": true}` allows any fields. The game then checks them itself, and
+      documents what it accepts. Use it only when listing the choices is not practical.
 
     Attributes:
         kind: The name of the action.

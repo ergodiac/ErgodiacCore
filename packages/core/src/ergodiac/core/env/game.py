@@ -4,19 +4,23 @@ The guide for authors is `docs/writing-a-game.md`. The exact rules are in `specs
 """
 
 import inspect
+import re
 import types
 from abc import ABC, abstractmethod
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
-from typing import Annotated, Any, ClassVar, Self, cast, final, get_args, get_origin
+from dataclasses import dataclass, field
+from typing import Annotated, Any, ClassVar, Self, cast, final, get_args, get_origin, override
 
 from pydantic import Field, model_validator
 
+from ergodiac.core.boundary import GameError, plain
 from ergodiac.core.env.choices import simplest
 from ergodiac.core.legal import LegalAction
 from ergodiac.core.models import InputModel, OutputModel
 from ergodiac.core.outcome import Outcome
 from ergodiac.core.rng import Rng
+
+_KIND = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
 __all__ = ["Action", "Emitted", "Environment", "GameClass", "NoConfig", "Properties", "Turn"]
 
@@ -79,9 +83,9 @@ class Turn:
         forfeits: The players who are out of the match from now on. They must not be asked again.
     """
 
-    actions: dict[int, Action]
-    faults: dict[int, str]
-    forfeits: frozenset[int]
+    actions: dict[int, Action] = field(default_factory=dict)
+    faults: dict[int, str] = field(default_factory=dict)
+    forfeits: frozenset[int] = frozenset()
 
 
 @final
@@ -101,7 +105,8 @@ class Environment[C: InputModel](ABC):
 
     The library makes a new object for each match and calls these in a fixed order. `setup` and
     `apply` change the match. The others only answer a question, so they must not change anything or
-    draw random values.
+    draw random values. `observe`, `legal`, `default_action` and `refuse` are asked only about a
+    player who must act now.
 
     Attributes:
         properties: What is always true of the game. Every game sets it.
@@ -122,18 +127,35 @@ class Environment[C: InputModel](ABC):
         self.config: C = config
         self.players: int = players
         self.rng: Rng = rng
-        self._emitted: list[Emitted] = []
-        self._notes: list[str] = []
+        # Two underscores, so that a game can use these names itself.
+        self.__emitted: list[Emitted] = []
+        self.__notes: list[str] = []
+
+    @final
+    @override
+    def __setattr__(self, name: str, value: object) -> None:
+        """Set an attribute of the game, unless the library uses the name.
+
+        Raises:
+            AttributeError: If the name belongs to the library.
+        """
+        # Without this, `self.state = {}` would hide the method, and fail later and elsewhere.
+        given = name in {"config", "players", "rng"} and name in self.__dict__
+        if given or name in Environment.__dict__:
+            message = f"self.{name} belongs to the library. Use another name, such as my_{name}"
+            raise AttributeError(message)
+        super().__setattr__(name, value)
 
     def __init_subclass__(cls) -> None:
         """Find the settings type, and refuse a class that could not work.
 
         Raises:
-            TypeError: If the class replaces something that the library controls, or has an `async`
-                method.
+            TypeError: If the class replaces something that the library controls, has an `async`
+                method, answers a question with `yield`, or has settings that are not an
+                `InputModel`.
         """
         super().__init_subclass__()
-        for name in ("__init__", "emit", "debug"):
+        for name in ("__init__", "__setattr__", "emit", "debug", "take_messages"):
             if name in cls.__dict__:
                 message = f"{cls.__name__} cannot replace {name}. Use setup to prepare a match"
                 raise TypeError(message)
@@ -142,14 +164,22 @@ class Environment[C: InputModel](ABC):
             if inspect.iscoroutinefunction(value) or inspect.isasyncgenfunction(value):
                 message = f"{cls.__name__}.{name} is async, but a game's methods are ordinary ones"
                 raise TypeError(message)
+            if name in Environment.__dict__ and inspect.isgeneratorfunction(value):
+                # Calling it would run none of its code.
+                message = f"{cls.__name__}.{name} uses yield, but it must return its answer"
+                raise TypeError(message)
         if "Config" not in cls.__dict__:
             bases: tuple[object, ...] = types.get_original_bases(cls)
             for base in bases:
                 origin = cast("object", get_origin(base))
                 if isinstance(origin, type) and issubclass(origin, Environment):
                     first = cast("object", get_args(base)[0])
-                    if isinstance(first, type) and issubclass(first, InputModel):
-                        cls.Config = first
+                    if isinstance(first, type):
+                        cls.Config = cast("type[InputModel]", first)
+        settings = cast("object", cls.Config)
+        if not (isinstance(settings, type) and issubclass(settings, InputModel)):
+            message = f"the settings of {cls.__name__} must be a class based on InputModel"
+            raise TypeError(message)
 
     # The eight questions.
 
@@ -243,6 +273,8 @@ class Environment[C: InputModel](ABC):
     def refuse(self, seat: int, action: Action) -> str | None:
         """Is there something wrong with this action, which `allow_any` allowed?
 
+        A game that uses `allow_any` must define it.
+
         Args:
             seat: The player.
             action: The action. Its kind is right, but nothing else has been checked.
@@ -270,9 +302,27 @@ class Environment[C: InputModel](ABC):
             kind: A short name in lower case, such as `card_drawn`.
             payload: The details, as plain data. `hidden` may mark a part of it.
             visible_to: The players who are told, or None for everybody.
+
+        Raises:
+            GameError: If the event is not well formed.
         """
-        seats = None if visible_to is None else tuple(sorted(set(visible_to)))
-        self._emitted.append(Emitted(kind, payload or {}, seats))
+        if not isinstance(cast("object", kind), str) or not _KIND.fullmatch(kind):
+            message = "emit needs a kind of small letters, digits and _, such as card_drawn"
+            raise GameError(message)
+        copy = plain({} if payload is None else payload, f"emit: {kind}", markers=True)
+        if not isinstance(copy, dict):
+            message = f'emit: {kind} needs a payload with names, such as {{"card": 7}}'
+            raise GameError(message)
+        seats = None
+        if visible_to is not None:
+            told: Sequence[object] = [None]
+            if isinstance(cast("object", visible_to), Iterable):
+                told = list(visible_to)
+            if not all(type(seat) is int and 0 <= seat < self.players for seat in told):
+                message = f"emit: {kind} needs visible_to to be a list of players in the match"
+                raise GameError(message)
+            seats = tuple(sorted(set(cast("list[int]", told))))
+        self.__emitted.append(Emitted(kind, copy, seats))
 
     @final
     def debug(self, text: str) -> None:
@@ -280,12 +330,19 @@ class Environment[C: InputModel](ABC):
 
         Args:
             text: The message.
+
+        Raises:
+            GameError: If it is not text.
         """
-        self._notes.append(text)
+        if not isinstance(cast("object", text), str):
+            message = 'debug needs text, such as f"{value}"'
+            raise GameError(message)
+        _ = plain(text, "the text for debug")
+        self.__notes.append(text)
 
     @final
     def take_messages(self) -> tuple[list[Emitted], list[str]]:
         """Return the events and messages since the last call, and clear them. For the library."""
-        taken = (self._emitted, self._notes)
-        self._emitted, self._notes = [], []
+        taken = (self.__emitted, self.__notes)
+        self.__emitted, self.__notes = [], []
         return taken
