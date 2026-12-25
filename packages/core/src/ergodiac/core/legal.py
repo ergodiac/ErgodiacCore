@@ -215,7 +215,10 @@ class LegalAction(InputModel):
     """
 
     kind: Name
-    fields: dict[Name, Number | Option | Items] = Field(default_factory=dict)
+    # Each type needs a field that the others refuse, so the first that fits is the only one.
+    fields: dict[Name, Annotated[Number | Option | Items, Field(union_mode="left_to_right")]] = (
+        Field(default_factory=dict)
+    )
     free: bool = False
 
     @model_validator(mode="after")

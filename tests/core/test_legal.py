@@ -7,7 +7,15 @@ from hypothesis import given
 from hypothesis import strategies as st
 from pydantic import JsonValue, TypeAdapter, ValidationError
 
-from ergodiac.core.legal import LegalAction, LegalActions, Violation, violation
+from ergodiac.core.legal import (
+    Items,
+    LegalAction,
+    LegalActions,
+    Number,
+    Option,
+    Violation,
+    violation,
+)
 
 LEGAL = TypeAdapter(LegalActions).validate_json(
     json.dumps(
@@ -205,3 +213,19 @@ def test_a_long_list_is_checked_without_comparing_every_pair():
     reply: list[JsonValue] = [Counted(999)] * 1000
     assert violation({"kind": "a", "x": reply}, rule) is None
     assert Counted.compared < 10_000
+
+
+def test_the_fields_of_a_rule_say_which_kind_it_is():
+    kinds = {
+        Number: {"min": 0, "max": 5},
+        Option: {"options": [1, 2]},
+        Items: {"items": [1, 2], "max_items": 1},
+    }
+    for kind, fields in kinds.items():
+        action = LegalAction.model_validate_json(json.dumps({"kind": "a", "fields": {"x": fields}}))
+        assert type(action.fields["x"]) is kind
+        for other in kinds.keys() - {kind}:
+            with pytest.raises(ValidationError):
+                other.model_validate(fields)
+            with pytest.raises(ValidationError):
+                other.model_validate({**kinds[other], **fields})
