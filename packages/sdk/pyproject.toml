@@ -1,0 +1,19 @@
+[project]
+name = "ergodiac-sdk"
+version = "0.0.0"
+description = "Write a bot for an Ergodiac competition."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/ergodiac/ErgodiacCore"
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+# `ergodiac` is a namespace shared by several distributions, so it has no __init__.py.
+[tool.hatch.build.targets.wheel]
+packages = ["src/ergodiac"]

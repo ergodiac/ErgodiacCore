@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.hypothesis/
+.pytest_cache/
+.ruff_cache/
+.import_linter_cache/
+dist/
+*.egg-info/
+
+# Rust and native builds
+target/
+*.so
+*.pyd
+
+# Downloaded check tools (scripts/install_tools.sh)
+.tools/
+
+# Local settings and secrets
+.claude/settings.local.json
+.env
+.env.*
