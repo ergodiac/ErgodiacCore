@@ -24,6 +24,7 @@ Python is the main language. A few parts will also have an optional, faster Rust
 | `crates/` | The Rust code behind the optional `ergodiac-native` package |
 | `protocol/` | Message schemas and test messages, for bots in any language |
 | `specs/` | Specifications and expected results that the code is checked against |
+| `examples/` | Small games that show how to write one, starting with [the guide](docs/writing-a-game.md) |
 | `docs/adr/` | Decisions about the design, and the reasons for them |
 | `scripts/` | The check command and the checks it runs |
 

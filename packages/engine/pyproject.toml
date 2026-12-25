@@ -9,6 +9,10 @@ dependencies = [
   "ergodiac-core",
 ]
 
+[project.optional-dependencies]
+# For organisers who test a game. Hypothesis is under MPL-2.0, which covers its own files only.
+check = ["hypothesis>=6.179.0"]
+
 [project.urls]
 Repository = "https://github.com/ergodiac/ErgodiacCore"
 

@@ -96,11 +96,12 @@ def _unwrap(
     return copy
 
 
-def hidden(value: JsonValue, visible_to: Iterable[Seat]) -> JsonObject:
+def hidden(value: object, visible_to: Iterable[Seat]) -> JsonObject:
     """Mark a value that not everyone may see.
 
     Args:
-        value: The value. It may hold more markers.
+        value: The value, which must be plain data. It may hold more markers. It is checked with the
+            rest of the state, not here.
         visible_to: The seats that know the value now, in any order. Empty means nobody.
 
     Returns:
@@ -113,7 +114,7 @@ def hidden(value: JsonValue, visible_to: Iterable[Seat]) -> JsonObject:
     if not all(_is_seat(seat) for seat in seats):
         message = "visible_to holds something that is not a seat"
         raise ValueError(message)
-    return {"$hidden": {"visible_to": [*sorted(set(seats))], "value": value}}
+    return {"$hidden": {"visible_to": [*sorted(set(seats))], "value": cast("JsonValue", value)}}
 
 
 def mask(value: JsonValue, seat: int | None) -> JsonValue:

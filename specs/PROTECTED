@@ -21,6 +21,7 @@ tests/repo/
 .importlinter
 clippy.toml
 deny.toml
+examples/pyrightconfig.json
 packages/cli/pyrightconfig.json
 packages/core/pyrightconfig.json
 packages/engine/pyrightconfig.json

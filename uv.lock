@@ -284,8 +284,17 @@ dependencies = [
     { name = "ergodiac-core" },
 ]
 
+[package.optional-dependencies]
+check = [
+    { name = "hypothesis" },
+]
+
 [package.metadata]
-requires-dist = [{ name = "ergodiac-core", editable = "packages/core" }]
+requires-dist = [
+    { name = "ergodiac-core", editable = "packages/core" },
+    { name = "hypothesis", marker = "extra == 'check'", specifier = ">=6.179.0" },
+]
+provides-extras = ["check"]
 
 [[package]]
 name = "ergodiac-games-kaboom"
