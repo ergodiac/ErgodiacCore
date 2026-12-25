@@ -1,0 +1,20 @@
+[project]
+name = "ergodiac-native"
+version = "0.0.0"
+description = "Optional Rust components for Ergodiac."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/ergodiac/ErgodiacCore"
+
+[build-system]
+requires = ["maturin>=1.17,<2"]
+build-backend = "maturin"
+
+[tool.maturin]
+manifest-path = "../../crates/native-py/Cargo.toml"
+python-source = "python"
+module-name = "ergodiac.native._native"
