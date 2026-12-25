@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ergodiac:schema:bot-to-engine:1",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/Ready"
+    },
+    {
+      "$ref": "#/$defs/Action"
+    },
+    {
+      "$ref": "#/$defs/Error"
+    }
+  ],
+  "title": "Ergodiac bot to engine",
+  "$defs": {
+    "Action": {
+      "additionalProperties": false,
+      "description": "The answer to `Act`.",
+      "properties": {
+        "type": {
+          "const": "action",
+          "description": "The name of the message.",
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/$defs/Count",
+          "description": "The number of the request that this answers."
+        },
+        "action": {
+          "$ref": "#/$defs/PlainObject",
+          "description": "The action: a `kind`, and the fields that the request listed for it. Keys that start with `$` are reserved.",
+          "required": [
+            "kind"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "action"
+      ],
+      "title": "Action",
+      "type": "object"
+    },
+    "Count": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "Error": {
+      "additionalProperties": false,
+      "description": "The bot cannot go on. The engine treats this as a crash.\n\nThe text is untrusted. Escape control characters before you log it.",
+      "properties": {
+        "type": {
+          "const": "error",
+          "description": "The name of the message.",
+          "type": "string"
+        },
+        "message": {
+          "description": "What went wrong.",
+          "maxLength": 1000,
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "message"
+      ],
+      "title": "Error",
+      "type": "object"
+    },
+    "JsonValue": {},
+    "PlainObject": {
+      "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+      },
+      "type": "object"
+    },
+    "Ready": {
+      "additionalProperties": false,
+      "description": "The answer to `Hello`.\n\nThe text is untrusted. Escape control characters before you log it.",
+      "properties": {
+        "type": {
+          "const": "ready",
+          "description": "The name of the message.",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ShortText"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The bot's name, for logs, or null if it was not given."
+        },
+        "sdk": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ShortText"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The library that the bot uses, such as `python/1.2.0`, or null if it was not given."
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "Ready",
+      "type": "object"
+    },
+    "ShortText": {
+      "maxLength": 64,
+      "type": "string"
+    }
+  }
+}

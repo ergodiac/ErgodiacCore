@@ -1,0 +1,149 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ergodiac:schema:legal-action:1",
+  "additionalProperties": false,
+  "description": "One kind of action that is legal now.\n\nAn action is a JSON object with a `kind` and exactly the fields listed here:\n\n- `{\"kind\": \"draw\"}` allows only that action.\n- `{\"kind\": \"bid\", \"fields\": {\"amount\": {\"min\": 0, \"max\": 5}}}` allows\n  `{\"kind\": \"bid\", \"amount\": 3}`.\n- `{\"kind\": \"order\", \"free\": true}` allows any fields. The game's published action format still\n  applies. Use it only when listing the choices is not practical.",
+  "properties": {
+    "kind": {
+      "$ref": "#/$defs/Name",
+      "description": "The name of the action."
+    },
+    "fields": {
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Number"
+          },
+          {
+            "$ref": "#/$defs/Option"
+          },
+          {
+            "$ref": "#/$defs/Items"
+          }
+        ]
+      },
+      "description": "What each field may hold.",
+      "propertyNames": {
+        "$ref": "#/$defs/Name"
+      },
+      "type": "object"
+    },
+    "free": {
+      "default": false,
+      "description": "Whether any fields are allowed.",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "kind"
+  ],
+  "title": "Ergodiac legal action",
+  "type": "object",
+  "$defs": {
+    "Choices": {
+      "items": {
+        "$ref": "#/$defs/JsonValue"
+      },
+      "maxLength": 1000,
+      "type": "array"
+    },
+    "Items": {
+      "additionalProperties": false,
+      "description": "A field that holds a list, with each item taken from the listed values.",
+      "properties": {
+        "items": {
+          "$ref": "#/$defs/Choices",
+          "description": "The different values allowed in the list. Name equal cards by their places. It may be empty if the list may be."
+        },
+        "min_items": {
+          "default": 0,
+          "description": "The shortest list allowed.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_items": {
+          "description": "The longest list allowed.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "repeats": {
+          "default": false,
+          "description": "Whether a value may appear more than once.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "items",
+        "max_items"
+      ],
+      "title": "Items",
+      "type": "object"
+    },
+    "JsonValue": {},
+    "Name": {
+      "pattern": "^[a-z][a-z0-9_]{0,63}$",
+      "type": "string"
+    },
+    "Number": {
+      "additionalProperties": false,
+      "description": "A field that holds a number.",
+      "properties": {
+        "min": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "description": "The smallest value allowed."
+        },
+        "max": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "description": "The largest value allowed."
+        },
+        "step": {
+          "default": 1,
+          "description": "Integers only: the value is `min` plus a multiple of this.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "integer": {
+          "default": true,
+          "description": "Whether the value must be an integer.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "min",
+        "max"
+      ],
+      "title": "Number",
+      "type": "object"
+    },
+    "Option": {
+      "additionalProperties": false,
+      "description": "A field that holds one of the listed values.",
+      "properties": {
+        "options": {
+          "$ref": "#/$defs/Choices",
+          "description": "The values allowed. They can be any JSON, such as `[2, 5]` for a card's place.",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "options"
+      ],
+      "title": "Option",
+      "type": "object"
+    }
+  }
+}

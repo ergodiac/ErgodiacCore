@@ -1,0 +1,444 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ergodiac:schema:engine-to-bot:1",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/Hello"
+    },
+    {
+      "$ref": "#/$defs/Act"
+    },
+    {
+      "$ref": "#/$defs/Event"
+    },
+    {
+      "$ref": "#/$defs/End"
+    }
+  ],
+  "title": "Ergodiac engine to bot",
+  "$defs": {
+    "Act": {
+      "description": "A request for an action. The bot answers with `Action`.",
+      "properties": {
+        "type": {
+          "const": "act",
+          "description": "The name of the message.",
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/$defs/Count",
+          "description": "The request's number, which increases within the match. The reply repeats it."
+        },
+        "step": {
+          "$ref": "#/$defs/Count",
+          "description": "The step of the match. Requests in the same step are answered at the same time."
+        },
+        "phase": {
+          "description": "The game's name for this part of the turn.",
+          "type": "string"
+        },
+        "observation": {
+          "$ref": "#/$defs/JsonObject",
+          "description": "What the player sees."
+        },
+        "legal": {
+          "$ref": "#/$defs/LegalActions",
+          "description": "The actions that are legal now."
+        },
+        "time_ms": {
+          "$ref": "#/$defs/Count",
+          "description": "The allowance for this move."
+        },
+        "bank_ms": {
+          "$ref": "#/$defs/Count",
+          "description": "What is left of the extra time for the match."
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "step",
+        "phase",
+        "observation",
+        "legal",
+        "time_ms",
+        "bank_ms"
+      ],
+      "title": "Act",
+      "type": "object"
+    },
+    "Choices": {
+      "items": {
+        "$ref": "#/$defs/JsonValue"
+      },
+      "maxLength": 1000,
+      "type": "array"
+    },
+    "ClockRecord": {
+      "description": "The time limits of a match, as bots and replays are told them.\n\nTime over a move's allowance comes out of the bank. When both are used up, the move is late.",
+      "properties": {
+        "mode": {
+          "default": "wall_clock",
+          "description": "What is measured. Known: wall_clock, cpu_time.",
+          "type": "string"
+        },
+        "handshake_ms": {
+          "$ref": "#/$defs/Milliseconds",
+          "description": "The time to start up and answer the first message."
+        },
+        "per_move_ms": {
+          "$ref": "#/$defs/Milliseconds",
+          "description": "The allowance for each move."
+        },
+        "bank_ms": {
+          "$ref": "#/$defs/Milliseconds",
+          "description": "The extra time for the whole match."
+        }
+      },
+      "required": [
+        "handshake_ms",
+        "per_move_ms",
+        "bank_ms"
+      ],
+      "title": "ClockRecord",
+      "type": "object"
+    },
+    "Count": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "End": {
+      "description": "The last message of a match. The bot exits.",
+      "properties": {
+        "type": {
+          "const": "end",
+          "description": "The name of the message.",
+          "type": "string"
+        },
+        "score": {
+          "description": "This player's score.",
+          "type": "number"
+        },
+        "rank": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "This player's rank, where 1 is best, or null if the game gives no ranks."
+        },
+        "reason": {
+          "description": "Why the match ended.",
+          "type": "string"
+        },
+        "forfeited": {
+          "description": "Whether this player forfeited.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "score",
+        "rank",
+        "reason",
+        "forfeited"
+      ],
+      "title": "End",
+      "type": "object"
+    },
+    "Event": {
+      "description": "What happened since the player's last request. The bot does not answer.",
+      "properties": {
+        "type": {
+          "const": "event",
+          "description": "The name of the message.",
+          "type": "string"
+        },
+        "events": {
+          "description": "What happened, in order.",
+          "items": {
+            "$ref": "#/$defs/EventItem"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "type",
+        "events"
+      ],
+      "title": "Event",
+      "type": "object"
+    },
+    "EventItem": {
+      "description": "One thing that happened.",
+      "properties": {
+        "kind": {
+          "description": "What happened. Kinds that start with `ergodiac.` come from the engine, others from the game.",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/JsonObject",
+          "description": "The details."
+        }
+      },
+      "required": [
+        "kind",
+        "payload"
+      ],
+      "title": "EventItem",
+      "type": "object"
+    },
+    "GameInfo": {
+      "description": "Which game is being played.",
+      "properties": {
+        "name": {
+          "description": "The game's name.",
+          "type": "string"
+        },
+        "version": {
+          "description": "The version of the game's code.",
+          "type": "string"
+        },
+        "rules_version": {
+          "description": "The version of the rules, which goes up when they change.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "version",
+        "rules_version"
+      ],
+      "title": "GameInfo",
+      "type": "object"
+    },
+    "Hello": {
+      "description": "The first message of a match. The bot answers with `Ready`.",
+      "properties": {
+        "type": {
+          "const": "hello",
+          "description": "The name of the message.",
+          "type": "string"
+        },
+        "protocol": {
+          "description": "The version of the protocol.",
+          "type": "integer"
+        },
+        "match_id": {
+          "description": "The match's identifier.",
+          "type": "string"
+        },
+        "game": {
+          "$ref": "#/$defs/GameInfo",
+          "description": "Which game is being played."
+        },
+        "seat": {
+          "$ref": "#/$defs/Seat",
+          "description": "This bot's player number, from 0."
+        },
+        "players": {
+          "description": "The number of players.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "seed": {
+          "description": "This bot's own seed, for its random choices.",
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "config": {
+          "$ref": "#/$defs/JsonObject",
+          "description": "The game's settings."
+        },
+        "clock": {
+          "$ref": "#/$defs/ClockRecord",
+          "description": "The time limits."
+        },
+        "observation": {
+          "description": "`complete` if each request repeats everything the player may know. `recent` if the engine also sends what happened in the game since the player's last request. Notices from the engine itself come either way.",
+          "examples": [
+            "complete",
+            "recent"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "protocol",
+        "match_id",
+        "game",
+        "seat",
+        "players",
+        "seed",
+        "config",
+        "clock",
+        "observation"
+      ],
+      "title": "Hello",
+      "type": "object"
+    },
+    "Items": {
+      "description": "A field that holds a list, with each item taken from the listed values.",
+      "properties": {
+        "items": {
+          "$ref": "#/$defs/Choices",
+          "description": "The different values allowed in the list. Name equal cards by their places. It may be empty if the list may be."
+        },
+        "min_items": {
+          "default": 0,
+          "description": "The shortest list allowed.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_items": {
+          "description": "The longest list allowed.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "repeats": {
+          "default": false,
+          "description": "Whether a value may appear more than once.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "items",
+        "max_items"
+      ],
+      "title": "Items",
+      "type": "object"
+    },
+    "JsonObject": {
+      "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+      },
+      "type": "object"
+    },
+    "JsonValue": {},
+    "LegalAction": {
+      "description": "One kind of action that is legal now.\n\nAn action is a JSON object with a `kind` and exactly the fields listed here:\n\n- `{\"kind\": \"draw\"}` allows only that action.\n- `{\"kind\": \"bid\", \"fields\": {\"amount\": {\"min\": 0, \"max\": 5}}}` allows\n  `{\"kind\": \"bid\", \"amount\": 3}`.\n- `{\"kind\": \"order\", \"free\": true}` allows any fields. The game's published action format still\n  applies. Use it only when listing the choices is not practical.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/Name",
+          "description": "The name of the action."
+        },
+        "fields": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Number"
+              },
+              {
+                "$ref": "#/$defs/Option"
+              },
+              {
+                "$ref": "#/$defs/Items"
+              }
+            ]
+          },
+          "description": "What each field may hold.",
+          "propertyNames": {
+            "$ref": "#/$defs/Name"
+          },
+          "type": "object"
+        },
+        "free": {
+          "default": false,
+          "description": "Whether any fields are allowed.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "LegalAction",
+      "type": "object"
+    },
+    "LegalActions": {
+      "items": {
+        "$ref": "#/$defs/LegalAction"
+      },
+      "maxItems": 1000,
+      "minItems": 1,
+      "type": "array"
+    },
+    "Milliseconds": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "Name": {
+      "pattern": "^[a-z][a-z0-9_]{0,63}$",
+      "type": "string"
+    },
+    "Number": {
+      "description": "A field that holds a number.",
+      "properties": {
+        "min": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "description": "The smallest value allowed."
+        },
+        "max": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "description": "The largest value allowed."
+        },
+        "step": {
+          "default": 1,
+          "description": "Integers only: the value is `min` plus a multiple of this.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "integer": {
+          "default": true,
+          "description": "Whether the value must be an integer.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "min",
+        "max"
+      ],
+      "title": "Number",
+      "type": "object"
+    },
+    "Option": {
+      "description": "A field that holds one of the listed values.",
+      "properties": {
+        "options": {
+          "$ref": "#/$defs/Choices",
+          "description": "The values allowed. They can be any JSON, such as `[2, 5]` for a card's place.",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "options"
+      ],
+      "title": "Option",
+      "type": "object"
+    },
+    "Seat": {
+      "description": "A player's number, from 0.",
+      "minimum": 0,
+      "type": "integer"
+    }
+  }
+}

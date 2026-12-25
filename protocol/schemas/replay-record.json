@@ -1,0 +1,948 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ergodiac:schema:replay-record:1",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/Header"
+    },
+    {
+      "$ref": "#/$defs/Step"
+    },
+    {
+      "$ref": "#/$defs/Result"
+    },
+    {
+      "$ref": "#/$defs/Seeds"
+    },
+    {
+      "$ref": "#/$defs/Footer"
+    }
+  ],
+  "title": "Ergodiac replay record",
+  "$defs": {
+    "ActionRecord": {
+      "description": "What one player did in answer to a request.",
+      "properties": {
+        "seat": {
+          "$ref": "#/$defs/Seat",
+          "description": "The player."
+        },
+        "request_id": {
+          "description": "The request that was answered.",
+          "type": "integer"
+        },
+        "status": {
+          "$ref": "#/$defs/ergodiac__core__replay__Name",
+          "description": "How it went. Known: ok, timeout, invalid, crash, protocol, limit_exceeded, forfeit."
+        },
+        "action": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlainObject"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The action that the game applied, or null if there was none or it is withheld."
+        },
+        "code": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The error code, if something went wrong."
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The explanation that the bot was given."
+        },
+        "wall_ns": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The time that passed."
+        },
+        "cpu_ns": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The time that the bot spent computing."
+        }
+      },
+      "required": [
+        "seat",
+        "request_id",
+        "status",
+        "action"
+      ],
+      "title": "ActionRecord",
+      "type": "object"
+    },
+    "Audience": {
+      "description": "Who a copy of a replay is for.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/ergodiac__core__replay__Name",
+          "description": "The organiser has the full copy. Known: organiser, spectator, player."
+        },
+        "seat": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Seat"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The player, if the copy is for one."
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "Audience",
+      "type": "object"
+    },
+    "BotRecord": {
+      "description": "The bot in one seat.",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/ergodiac__core__replay__Name",
+          "description": "The bot's name."
+        },
+        "version_hash": {
+          "$ref": "#/$defs/Hash",
+          "description": "The hash of the version that played."
+        }
+      },
+      "required": [
+        "name",
+        "version_hash"
+      ],
+      "title": "BotRecord",
+      "type": "object"
+    },
+    "Choices": {
+      "items": {
+        "$ref": "#/$defs/JsonValue"
+      },
+      "maxLength": 1000,
+      "type": "array"
+    },
+    "ClockRecord": {
+      "description": "The time limits of a match, as bots and replays are told them.\n\nTime over a move's allowance comes out of the bank. When both are used up, the move is late.",
+      "properties": {
+        "mode": {
+          "default": "wall_clock",
+          "description": "What is measured. Known: wall_clock, cpu_time.",
+          "type": "string"
+        },
+        "handshake_ms": {
+          "$ref": "#/$defs/Milliseconds",
+          "description": "The time to start up and answer the first message."
+        },
+        "per_move_ms": {
+          "$ref": "#/$defs/Milliseconds",
+          "description": "The allowance for each move."
+        },
+        "bank_ms": {
+          "$ref": "#/$defs/Milliseconds",
+          "description": "The extra time for the whole match."
+        }
+      },
+      "required": [
+        "handshake_ms",
+        "per_move_ms",
+        "bank_ms"
+      ],
+      "title": "ClockRecord",
+      "type": "object"
+    },
+    "Count": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "DrawRecord": {
+      "description": "One random draw. The operations are in `specs/random/README.md`.",
+      "properties": {
+        "stream": {
+          "$ref": "#/$defs/ergodiac__core__replay__Name",
+          "description": "The stream's name."
+        },
+        "op": {
+          "$ref": "#/$defs/ergodiac__core__replay__Name",
+          "description": "The operation. Known: random, randint, choice, shuffle, sample"
+        },
+        "args": {
+          "description": "The numbers that describe the call.",
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            }
+          ],
+          "description": "The result."
+        }
+      },
+      "required": [
+        "stream",
+        "op",
+        "args",
+        "value"
+      ],
+      "title": "DrawRecord",
+      "type": "object"
+    },
+    "EventRecord": {
+      "description": "Something that happened in the game.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/ergodiac__core__replay__Name",
+          "description": "The event's name."
+        },
+        "payload": {
+          "$ref": "#/$defs/JsonValue",
+          "description": "The details, which may hold markers for hidden values."
+        },
+        "visible_to": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Seat"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The seats that saw it, or null if everybody did. It has no default, so that a private event can never be taken for a public one by mistake."
+        }
+      },
+      "required": [
+        "kind",
+        "payload",
+        "visible_to"
+      ],
+      "title": "EventRecord",
+      "type": "object"
+    },
+    "Fault": {
+      "description": "Something that went wrong, and who caused it.",
+      "properties": {
+        "seat": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Seat"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The player whose bot caused it, or null if no bot did."
+        },
+        "code": {
+          "$ref": "#/$defs/ergodiac__core__replay__Name",
+          "description": "What went wrong, such as `crash`."
+        },
+        "step": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The last step before it, if there was one."
+        }
+      },
+      "required": [
+        "seat",
+        "code"
+      ],
+      "title": "Fault",
+      "type": "object"
+    },
+    "Footer": {
+      "description": "The last record, which shows that the file is whole.",
+      "properties": {
+        "type": {
+          "const": "footer",
+          "description": "The record's name.",
+          "type": "string"
+        },
+        "records": {
+          "$ref": "#/$defs/Count",
+          "description": "The number of lines before this one."
+        },
+        "sha256": {
+          "$ref": "#/$defs/Hash",
+          "description": "The hash of every byte before this line."
+        }
+      },
+      "required": [
+        "type",
+        "records",
+        "sha256"
+      ],
+      "title": "Footer",
+      "type": "object"
+    },
+    "GameRecord": {
+      "description": "Which game was played.",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/ergodiac__core__replay__Name",
+          "description": "The game's name."
+        },
+        "version": {
+          "$ref": "#/$defs/ergodiac__core__replay__Name",
+          "description": "The version of the game's package."
+        },
+        "rules_version": {
+          "description": "The version of the rules. They may change during an event.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "package_hash": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Hash"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A hash of the game's package. If it changes and `rules_version` does not, somebody may have forgotten to change the version."
+        }
+      },
+      "required": [
+        "name",
+        "version",
+        "rules_version"
+      ],
+      "title": "GameRecord",
+      "type": "object"
+    },
+    "Hash": {
+      "description": "A SHA-256 hash in lower-case hexadecimal.",
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "Header": {
+      "description": "The first record. It says what was played, by whom and how.",
+      "properties": {
+        "type": {
+          "const": "header",
+          "description": "The record's name.",
+          "type": "string"
+        },
+        "format": {
+          "const": "ergodiac-replay",
+          "description": "The name of this format.",
+          "type": "string"
+        },
+        "format_version": {
+          "const": 1,
+          "description": "Changes when an older reader would misread the file.",
+          "type": "integer"
+        },
+        "match_id": {
+          "$ref": "#/$defs/ergodiac__core__replay__Name",
+          "description": "The match's identifier."
+        },
+        "created_at": {
+          "description": "When the match started, in UTC. An RFC 3339 time in UTC, which ends in Z.",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$",
+          "type": "string"
+        },
+        "engine_version": {
+          "$ref": "#/$defs/ergodiac__core__replay__Name",
+          "description": "The version of Ergodiac that ran the match."
+        },
+        "protocol": {
+          "description": "The version of the bot protocol.",
+          "type": "integer"
+        },
+        "game": {
+          "$ref": "#/$defs/GameRecord",
+          "description": "The game."
+        },
+        "config": {
+          "$ref": "#/$defs/PlainObject",
+          "description": "The game's settings."
+        },
+        "players": {
+          "description": "The bots, in seat order.",
+          "items": {
+            "$ref": "#/$defs/BotRecord"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "clock": {
+          "$ref": "#/$defs/ClockRecord",
+          "description": "The time limits."
+        },
+        "random": {
+          "$ref": "#/$defs/RandomRecord",
+          "description": "The random number algorithm."
+        },
+        "audience": {
+          "$ref": "#/$defs/Audience",
+          "default": {
+            "kind": "organiser"
+          },
+          "description": "Who this copy is for."
+        },
+        "revealed": {
+          "default": false,
+          "description": "Whether hidden values were unwrapped for a published copy.",
+          "type": "boolean"
+        },
+        "derived_from": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Hash"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "For a published copy, the `sha256` in the footer of the full replay."
+        },
+        "frame_encoding": {
+          "const": "full",
+          "description": "How a step holds the state. `full` means all of it, every time.",
+          "type": "string"
+        },
+        "ranked": {
+          "description": "Whether the match counts for a ranking.",
+          "type": "boolean"
+        },
+        "parallel_matches": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How many matches ran at once on the machine."
+        },
+        "pinned": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Whether each bot had its own processor cores."
+        },
+        "supervisor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlainObject"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How the bots were run. It is published, so it must hold nothing private."
+        }
+      },
+      "required": [
+        "type",
+        "format",
+        "format_version",
+        "match_id",
+        "created_at",
+        "engine_version",
+        "protocol",
+        "game",
+        "config",
+        "players",
+        "clock",
+        "random",
+        "frame_encoding",
+        "ranked"
+      ],
+      "title": "Header",
+      "type": "object"
+    },
+    "Items": {
+      "description": "A field that holds a list, with each item taken from the listed values.",
+      "properties": {
+        "items": {
+          "$ref": "#/$defs/Choices",
+          "description": "The different values allowed in the list. Name equal cards by their places. It may be empty if the list may be."
+        },
+        "min_items": {
+          "default": 0,
+          "description": "The shortest list allowed.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_items": {
+          "description": "The longest list allowed.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "repeats": {
+          "default": false,
+          "description": "Whether a value may appear more than once.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "items",
+        "max_items"
+      ],
+      "title": "Items",
+      "type": "object"
+    },
+    "JsonValue": {},
+    "Legal": {
+      "items": {
+        "$ref": "#/$defs/LegalAction"
+      },
+      "type": "array"
+    },
+    "LegalAction": {
+      "description": "One kind of action that is legal now.\n\nAn action is a JSON object with a `kind` and exactly the fields listed here:\n\n- `{\"kind\": \"draw\"}` allows only that action.\n- `{\"kind\": \"bid\", \"fields\": {\"amount\": {\"min\": 0, \"max\": 5}}}` allows\n  `{\"kind\": \"bid\", \"amount\": 3}`.\n- `{\"kind\": \"order\", \"free\": true}` allows any fields. The game's published action format still\n  applies. Use it only when listing the choices is not practical.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/ergodiac__core__legal__Name",
+          "description": "The name of the action."
+        },
+        "fields": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Number"
+              },
+              {
+                "$ref": "#/$defs/Option"
+              },
+              {
+                "$ref": "#/$defs/Items"
+              }
+            ]
+          },
+          "description": "What each field may hold.",
+          "propertyNames": {
+            "$ref": "#/$defs/ergodiac__core__legal__Name"
+          },
+          "type": "object"
+        },
+        "free": {
+          "default": false,
+          "description": "Whether any fields are allowed.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "LegalAction",
+      "type": "object"
+    },
+    "Milliseconds": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "Number": {
+      "description": "A field that holds a number.",
+      "properties": {
+        "min": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "description": "The smallest value allowed."
+        },
+        "max": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "description": "The largest value allowed."
+        },
+        "step": {
+          "default": 1,
+          "description": "Integers only: the value is `min` plus a multiple of this.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "integer": {
+          "default": true,
+          "description": "Whether the value must be an integer.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "min",
+        "max"
+      ],
+      "title": "Number",
+      "type": "object"
+    },
+    "Option": {
+      "description": "A field that holds one of the listed values.",
+      "properties": {
+        "options": {
+          "$ref": "#/$defs/Choices",
+          "description": "The values allowed. They can be any JSON, such as `[2, 5]` for a card's place.",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "options"
+      ],
+      "title": "Option",
+      "type": "object"
+    },
+    "Outcome": {
+      "description": "The result of a match, as the game reports it.\n\nLists have one entry for each player, in seat order. The game decides how a forfeit is punished,\nso a player who forfeited still has a score, and a rank if the game gives ranks.",
+      "properties": {
+        "scores": {
+          "description": "Each player's score. The game says whether higher or lower is better.",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "ranks": {
+          "anyOf": [
+            {
+              "items": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Each player's rank: one more than the number of players who did better. Equal players share a rank and the next one is skipped, as in 1, 2, 2, 4. Leave it out if ranks mean nothing in this game."
+        },
+        "reason": {
+          "description": "Why the match ended, such as `turn_limit`.",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$",
+          "type": "string"
+        },
+        "forfeits": {
+          "default": [],
+          "description": "The players who forfeited, in increasing order.",
+          "items": {
+            "$ref": "#/$defs/Seat"
+          },
+          "type": "array"
+        },
+        "detail": {
+          "$ref": "#/$defs/PlainObject",
+          "description": "Anything else the game reports."
+        }
+      },
+      "required": [
+        "scores",
+        "reason"
+      ],
+      "title": "Outcome",
+      "type": "object"
+    },
+    "PlainObject": {
+      "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+      },
+      "type": "object"
+    },
+    "RandomRecord": {
+      "description": "How random values were made. The seed is not here: see `Seeds`.",
+      "properties": {
+        "algorithm": {
+          "$ref": "#/$defs/ergodiac__core__replay__Name",
+          "description": "The algorithm's name."
+        },
+        "algorithm_version": {
+          "description": "The algorithm's version.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "algorithm",
+        "algorithm_version"
+      ],
+      "title": "RandomRecord",
+      "type": "object"
+    },
+    "RequestRecord": {
+      "description": "A question that a player must answer next.",
+      "properties": {
+        "request_id": {
+          "description": "The request's number.",
+          "type": "integer"
+        },
+        "seat": {
+          "$ref": "#/$defs/Seat",
+          "description": "The player."
+        },
+        "phase": {
+          "$ref": "#/$defs/ergodiac__core__replay__Name",
+          "description": "What the player is deciding."
+        },
+        "legal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Legal"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The legal actions. Left out if they are withheld from this audience."
+        },
+        "observation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JsonValue"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What the bot was sent. Kept only for debugging, because it is large."
+        }
+      },
+      "required": [
+        "request_id",
+        "seat",
+        "phase"
+      ],
+      "title": "RequestRecord",
+      "type": "object"
+    },
+    "Result": {
+      "description": "How the match ended.",
+      "properties": {
+        "type": {
+          "const": "result",
+          "description": "The record's name.",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/ergodiac__core__replay__Name",
+          "description": "Whether the match counts. Known: completed, void."
+        },
+        "outcome": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Outcome"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the game reported, or null if it reported nothing."
+        },
+        "faults": {
+          "default": [],
+          "description": "What went wrong.",
+          "items": {
+            "$ref": "#/$defs/Fault"
+          },
+          "type": "array"
+        },
+        "notes": {
+          "default": [],
+          "description": "Messages for the organiser.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "type",
+        "status",
+        "outcome"
+      ],
+      "title": "Result",
+      "type": "object"
+    },
+    "Seat": {
+      "description": "A player's number, from 0.",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "Seeds": {
+      "description": "The seed that every random value came from. It comes only after the result.",
+      "properties": {
+        "type": {
+          "const": "seeds",
+          "description": "The record's name.",
+          "type": "string"
+        },
+        "master_seed": {
+          "description": "The seed, as 64 hexadecimal digits.",
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "master_seed"
+      ],
+      "title": "Seeds",
+      "type": "object"
+    },
+    "Step": {
+      "description": "The match after one round of actions.",
+      "properties": {
+        "type": {
+          "const": "step",
+          "description": "The record's name.",
+          "type": "string"
+        },
+        "step": {
+          "$ref": "#/$defs/Count",
+          "description": "The step's number. Step 0 is the state after the deal."
+        },
+        "actions": {
+          "default": [],
+          "description": "What the players did since the last step.",
+          "items": {
+            "$ref": "#/$defs/ActionRecord"
+          },
+          "type": "array"
+        },
+        "events": {
+          "default": [],
+          "description": "What happened, in order.",
+          "items": {
+            "$ref": "#/$defs/EventRecord"
+          },
+          "type": "array"
+        },
+        "draws": {
+          "default": [],
+          "description": "The random draws, in order.",
+          "items": {
+            "$ref": "#/$defs/DrawRecord"
+          },
+          "type": "array"
+        },
+        "state": {
+          "$ref": "#/$defs/JsonValue",
+          "description": "The whole state, with markers around hidden values."
+        },
+        "requests": {
+          "default": [],
+          "description": "Who must act next.",
+          "items": {
+            "$ref": "#/$defs/RequestRecord"
+          },
+          "type": "array"
+        },
+        "over": {
+          "description": "Whether the game has ended.",
+          "type": "boolean"
+        },
+        "debug": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JsonValue"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Messages from the game to the organiser."
+        }
+      },
+      "required": [
+        "type",
+        "step",
+        "state",
+        "over"
+      ],
+      "title": "Step",
+      "type": "object"
+    },
+    "ergodiac__core__legal__Name": {
+      "pattern": "^[a-z][a-z0-9_]{0,63}$",
+      "type": "string"
+    },
+    "ergodiac__core__replay__Name": {
+      "maxLength": 200,
+      "minLength": 1,
+      "type": "string"
+    }
+  }
+}

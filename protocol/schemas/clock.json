@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ergodiac:schema:clock:1",
+  "additionalProperties": false,
+  "description": "The time limits of a match.\n\nEach move has its own allowance. Time over that comes out of the bank, as with a chess clock.\nWhen both are used up, the move is late.",
+  "properties": {
+    "mode": {
+      "default": "wall_clock",
+      "description": "What is measured. `wall_clock` is time that passes, and `cpu_time` is time that the bot's processes spend computing.",
+      "enum": [
+        "wall_clock",
+        "cpu_time"
+      ],
+      "type": "string"
+    },
+    "handshake_ms": {
+      "$ref": "#/$defs/Milliseconds",
+      "description": "The time to start up and answer the first message."
+    },
+    "per_move_ms": {
+      "$ref": "#/$defs/Milliseconds",
+      "description": "The allowance for each move."
+    },
+    "bank_ms": {
+      "$ref": "#/$defs/Milliseconds",
+      "description": "The extra time for the whole match."
+    }
+  },
+  "required": [
+    "handshake_ms",
+    "per_move_ms",
+    "bank_ms"
+  ],
+  "title": "Ergodiac clock",
+  "type": "object",
+  "$defs": {
+    "Milliseconds": {
+      "minimum": 0,
+      "type": "integer"
+    }
+  }
+}
