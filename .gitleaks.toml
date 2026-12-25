@@ -1,0 +1,17 @@
+# The secret scanner's own rules, with one exception.
+#
+# `specs/random/vectors.json` holds published test values that look like keys. Only two fields of
+# that file are excepted, and only from the rule that they set off. In return,
+# `tests/core/test_vectors_are_public.py` rebuilds every value in the file from public inputs, and
+# AGENTS.md says how to review a change to it.
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Published test vectors for random numbers"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^specs/random/vectors\.json$''']
+regexTarget = "line"
+regexes = ['''^\s*"(keystream_zero_key|stream_key)": "[0-9a-f]{64,256}",?\s*$''']

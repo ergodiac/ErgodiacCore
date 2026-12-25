@@ -43,6 +43,21 @@ Ergodiac is an Apache-2.0 library for running bot competitions for student socie
 - Credit yourself in a `Co-Authored-By:` line. `Signed-off-by:` is the maintainer's certification.
   Add it only when they tell you to sign off a named pull request.
 
+## The file that the secret scanner partly skips
+
+`.gitleaks.toml` excepts two fields of `specs/random/vectors.json`, because published test values
+look like keys. The scanner cannot protect those fields, so you do. When you write or review a
+change to that file, to `.gitleaks.toml` or to `tests/core/test_vectors_are_public.py`:
+
+1. Read every changed line yourself, in every commit and not only the last one.
+2. Trace each value to a public input: a published standard, or a seed that is plainly made up.
+   Never use a seed or key from a real match, server or person.
+3. Run `uv run --no-sync pytest tests/core/test_vectors_are_public.py`. It must rebuild the whole
+   file. Never take an expected value from the file itself.
+4. Say in the pull request that you did this, and where each new value comes from.
+
+Do not add another exception. Ask the maintainer.
+
 ## Never
 
 - Copy text or files from the maintainer's private repositories, or name a society, a university or
