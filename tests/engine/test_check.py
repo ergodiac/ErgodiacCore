@@ -33,7 +33,7 @@ from ergodiac.core.replay import DrawRecord
 from ergodiac.core.rng import Rng
 from ergodiac.core.seeds import GameSeed
 from ergodiac.engine.check import CODES, Report, check_game
-from ergodiac.engine.check.choose import Chooser, listed_action
+from ergodiac.engine.check.choose import Chooser, listed_action, mutate
 from ergodiac.engine.check.draws import Change, changed_rng, options
 
 
@@ -377,6 +377,16 @@ def test_one_failure_does_not_hide_another():
 def test_the_same_call_gives_the_same_report():
     assert check_game(Broken, matches=30, seed=5) == check_game(Broken, matches=30, seed=5)
     assert check_game(HighCard, matches=30) == check_game(HighCard, matches=30)
+
+
+def test_changed_actions_do_not_depend_on_earlier_ones():
+    action = {"kind": "ship", "orders": [], "note": {}}
+
+    def changed() -> list[object]:
+        chooser = Chooser(random.Random(1).randrange, budget=0)  # noqa: S311  # reason: only a test uses it
+        return [mutate(action, {}, chooser) for _ in range(3000)]
+
+    assert changed() == changed()
 
 
 def test_the_report_says_what_was_tested(stones: Report):

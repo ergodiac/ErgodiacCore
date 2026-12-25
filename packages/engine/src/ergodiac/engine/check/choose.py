@@ -142,6 +142,15 @@ def _scalars(value: JsonValue) -> list[JsonValue]:
     return [value]
 
 
+def _odd(chooser: Chooser, known: Sequence[JsonValue] = ()) -> JsonValue:
+    """Choose an odd value, or a known one if there are any.
+
+    It is a copy, because a later change to the action would otherwise change the list for every
+    check that follows.
+    """
+    return deepcopy(chooser.one(known or _ODD))
+
+
 def _change(value: JsonValue, chooser: Chooser, known: Sequence[JsonValue]) -> JsonValue:
     """Change one value, sometimes a little and sometimes completely."""
     near: list[JsonValue] = []
@@ -154,9 +163,9 @@ def _change(value: JsonValue, chooser: Chooser, known: Sequence[JsonValue]) -> J
     elif isinstance(value, str):
         near = [value + "x", value[:-1], [value]]
     elif isinstance(value, list):
-        near = [[*value, *value[-1:]], value[1:], value[::-1], [*value, chooser.one(known or _ODD)]]
+        near = [[*value, *value[-1:]], value[1:], value[::-1], [*value, _odd(chooser, known)]]
     else:
-        near = [{**value, "extra": chooser.one(_ODD)}, dict(list(value.items())[1:]), [value]]
+        near = [{**value, "extra": _odd(chooser)}, dict(list(value.items())[1:]), [value]]
     kind = chooser.below(3)
     if kind == 0:
         changed = chooser.one(near)
@@ -164,7 +173,7 @@ def _change(value: JsonValue, chooser: Chooser, known: Sequence[JsonValue]) -> J
         return 0 if big else changed
     if kind == 1 and known:
         return chooser.one(known)
-    return deepcopy(chooser.one(_ODD))
+    return _odd(chooser)
 
 
 def mutate(action: JsonObject, seen: Mapping[str, JsonValue], chooser: Chooser) -> JsonObject:
