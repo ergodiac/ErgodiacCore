@@ -17,6 +17,7 @@ tests/conftest.py
 tests/repo/
 
 # Tool settings
+.gitleaks.toml
 .importlinter
 clippy.toml
 deny.toml

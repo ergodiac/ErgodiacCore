@@ -9,6 +9,7 @@
       "Edit(/scripts/**)",
       "Edit(/tests/conftest.py)",
       "Edit(/tests/repo/**)",
+      "Edit(/.gitleaks.toml)",
       "Edit(/.importlinter)",
       "Edit(/clippy.toml)",
       "Edit(/deny.toml)",
