@@ -48,6 +48,8 @@ ignore = [
 [lint.per-file-ignores]
 # Assertions, magic values, unused fixtures and calls to our own programs are normal in tests.
 "tests/**" = ["ANN", "ARG", "D", "PLR2004", "S101", "S603"]
+# A game's methods and their parameters are fixed and documented by `Environment`.
+"examples/**" = ["ARG002", "D102"]
 # Command-line programs print. Library code uses logging.
 "packages/cli/**" = ["T201"]
 "scripts/**" = ["T201"]

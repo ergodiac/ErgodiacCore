@@ -5,6 +5,7 @@
     "."
   ],
   "extraPaths": [
-    "../scripts"
+    "../scripts",
+    "../examples"
   ]
 }
