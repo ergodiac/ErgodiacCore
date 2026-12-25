@@ -88,6 +88,9 @@ class GameSide:
             # A decorator such as `dataclass`, or another base class, can bring one.
             message = f"{game.__name__} has its own __init__. Use setup to prepare a match"
             raise GameError(message)
+        self._can_refuse = (
+            inspect.getattr_static(game, "refuse") is not Environment.__dict__["refuse"]
+        )
         self._game = game
         self._about = about
         self._make_rng = make_rng
@@ -252,8 +255,7 @@ class GameSide:
             )
             if any(rule.free for rule in cast("list[LegalAction]", items)):
                 _require(
-                    inspect.getattr_static(self._game, "refuse")
-                    is not Environment.__dict__["refuse"],
+                    self._can_refuse,
                     "allow_any needs a refuse method, or the bot could send anything",
                 )
             return cast("Sequence[LegalAction]", items)
