@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ergodiac:schema:outcome:1",
+  "additionalProperties": false,
+  "description": "The result of a match, as the game reports it.\n\nLists have one entry for each player, in seat order. The game decides how a forfeit is punished,\nso a player who forfeited still has a score, and a rank if the game gives ranks.",
+  "properties": {
+    "scores": {
+      "description": "Each player's score. The game says whether higher or lower is better.",
+      "items": {
+        "type": "number"
+      },
+      "minItems": 1,
+      "type": "array"
+    },
+    "ranks": {
+      "anyOf": [
+        {
+          "items": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Each player's rank: one more than the number of players who did better. Equal players share a rank and the next one is skipped, as in 1, 2, 2, 4. Leave it out if ranks mean nothing in this game."
+    },
+    "reason": {
+      "description": "Why the match ended, such as `turn_limit`.",
+      "pattern": "^[a-z][a-z0-9_]{0,63}$",
+      "type": "string"
+    },
+    "forfeits": {
+      "default": [],
+      "description": "The players who forfeited, in increasing order.",
+      "items": {
+        "$ref": "#/$defs/Seat"
+      },
+      "type": "array"
+    },
+    "detail": {
+      "$ref": "#/$defs/PlainObject",
+      "description": "Anything else the game reports."
+    }
+  },
+  "required": [
+    "scores",
+    "reason"
+  ],
+  "title": "Ergodiac outcome",
+  "type": "object",
+  "$defs": {
+    "JsonValue": {},
+    "PlainObject": {
+      "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+      },
+      "type": "object"
+    },
+    "Seat": {
+      "description": "A player's number, from 0.",
+      "minimum": 0,
+      "type": "integer"
+    }
+  }
+}
