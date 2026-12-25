@@ -5,6 +5,10 @@
 # Specifications, expected results, this list and the test-count baseline
 specs/
 
+# Python reference implementations: other versions must agree with these
+packages/core/src/ergodiac/core/rng.py
+packages/core/src/ergodiac/core/seeds.py
+
 # The checks themselves
 .claude/
 .github/workflows/
