@@ -73,21 +73,21 @@ def _unwrap(
         message = f"the data is nested more than {MAX_DEPTH} deep"
         raise ValueError(message)
     if isinstance(value, list):
-        items = cast("list[object]", value)
+        items = cast("list[JsonValue]", value)
         return [
-            cast("JsonValue", item)
+            item
             if type(item) in _LEAVES  # Most values are, and a call for each takes longer.
             else _unwrap(item, sees, redacted=redacted, depth=depth + 1)
             for item in items
         ]
 
-    fields = cast("dict[object, object]", value)
-    if fields.keys() == {"$hidden"}:
+    fields = cast("dict[object, JsonValue]", value)
+    if len(fields) == 1 and "$hidden" in fields:
         seats, inner = _open(fields["$hidden"])
         # Check the inside even when it is not shown, so that bad data fails for every viewer.
         shown = _unwrap(inner, sees, redacted=redacted, depth=depth + 2)
         return shown if sees(seats) else {"$redacted": True}
-    if fields.keys() == {"$redacted"} and fields["$redacted"] is True:
+    if len(fields) == 1 and fields.get("$redacted") is True:
         if not redacted:
             message = "the data is already redacted"
             raise ValueError(message)
@@ -101,7 +101,7 @@ def _unwrap(
             message = "a key that starts with $ is reserved for markers"
             raise ValueError(message)
         copy[key] = (
-            cast("JsonValue", item)
+            item
             if type(item) in _LEAVES
             else _unwrap(item, sees, redacted=redacted, depth=depth + 1)
         )
