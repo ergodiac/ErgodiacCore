@@ -1,12 +1,15 @@
 """The game checker, with games for the parts that are easy to get wrong."""
 
+import importlib
 import random
 import subprocess
 import sys
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any, cast
 
 import pytest
+import take_stones
 from take_stones import TakeStones
 
 from ergodiac.core.boundary import ConfigError
@@ -186,6 +189,13 @@ class Orders(Environment[NoConfig]):
 
     def state(self) -> dict[str, object]:
         return {"total": self.total}
+
+
+class OnlyDefault(Orders):
+    """Accepts nothing except the default action."""
+
+    def refuse(self, seat: int, action: Action) -> str | None:
+        return None if action == self.default_action(seat) else "wrong"
 
 
 class CarelessOrders(Orders):
@@ -395,6 +405,21 @@ def test_a_class_that_a_new_process_cannot_find_is_not_tested_there():
     assert "Not tested: the part in a new process" in str(report)
 
 
+def test_a_module_that_only_loads_here_is_not_a_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    source = Path(take_stones.__file__).read_text("utf-8")
+    _ = (tmp_path / "needs_a_file.py").write_text(f"open('table.txt').close()\n{source}", "utf-8")
+    (tmp_path / "table.txt").touch()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.syspath_prepend(tmp_path)
+    game = importlib.import_module("needs_a_file").TakeStones
+    report = check_game(game, matches=10)
+    assert not report.findings
+    assert not report.passed
+    assert "FileNotFoundError" in report.not_tested["repeatable"]
+
+
 def test_a_check_that_tested_nothing_is_not_a_pass():
     class NoSafeAction(Orders):
         """Accepts only an action that nobody could guess, and has no default."""
@@ -452,6 +477,9 @@ def test_a_free_rule_needs_an_action_besides_the_default():
     assert not report.findings
     assert not report.passed
     assert "examples=" in report.not_tested["refuse"]
+    # The default action with its fields in another order is still the default action.
+    same = [{"orders": [1], "kind": "orders"}]
+    assert not check_game(OnlyDefault, matches=20, examples=same).passed
     found = check_game(Password, matches=20, examples=[{"kind": "orders", "password": "aGqw81"}])
     assert found.passed, str(found)
 

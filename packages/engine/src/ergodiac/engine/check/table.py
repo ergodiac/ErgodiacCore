@@ -16,6 +16,7 @@ from ergodiac.core.boundary import (
     Refuse,
     Reply,
     Request,
+    plain,
 )
 from ergodiac.core.env.choices import simplest
 from ergodiac.core.env.game import GameClass
@@ -59,10 +60,12 @@ FAULTS = ("timeout", "invalid", "crash", "protocol", "limit_exceeded")
 class BrokenError(Exception):
     """The game broke the rule that is being tested."""
 
-    def __init__(self, message: str, steps: Steps) -> None:
+    def __init__(self, message: str, steps: Steps, code: str = "") -> None:
         super().__init__(message)
         self.message: str = message
         self.steps: Steps = steps
+        # The check that found it, where one test serves for several.
+        self.code: str = code
 
 
 class StuckError(Exception):
@@ -80,7 +83,8 @@ class Subject:
         about: The game's description.
         described: The answer to `describe`, as the game sent it.
         seen: What the matches had in them: `free` and `listed` rules, `draws`, `hidden` values,
-            and `moved` if a change to a draw also changed a hidden value.
+            `moved` if a change to a draw or an action also changed a hidden value, and `swapped` if
+            an action of a free rule was changed.
         examples: Actions for the free rules, which the caller gave.
         largest_bytes: The size of the largest position.
         slowest_ms: The time of the slowest step.
@@ -275,6 +279,10 @@ class Table:
             return found.reason
         if not any(rule.free and rule.kind == action["kind"] for rule in legal):
             return None
+        try:
+            _ = plain(action, "the action")
+        except GameError as error:
+            return str(error)  # The runner does not ask the game about such an action.
         command = Refuse(seat=seat, action=action).model_dump_json().encode()
         reason = cast("dict[str, object]", json.loads(self._exchange(command)))["reason"]
         if not isinstance(reason, str | None):
@@ -330,7 +338,8 @@ def base_action(table: Table, request: Request, kind: str, chooser: Chooser) -> 
 def accept(table: Table, request: Request, action: JsonObject) -> None:
     """Note an action of a free kind that `refuse` allowed."""
     table.accepted[str(action["kind"])] = action
-    if json.dumps(action) != json.dumps(request.default):
+    # In Python 1, 1.0 and True are equal, so a game that compares with its default allows them.
+    if action != request.default:
         table.subject.seen.add("accepted")
 
 

@@ -235,15 +235,29 @@ class _Run:
         tally: dict[str, int] = {"secrets": 0, "markers": 0}
         rules: tuple[Rule, Rule] = ("secrets", "markers")
         both = replay("pairs", lambda match, chooser: pairs(rules, match, chooser, failed, tally))
+        found = both.broken
         for rule in rules:
 
             def test(match: Matches, chooser: Chooser, rule: Rule = rule) -> int:
                 return pairs([rule], match, chooser, failed)
 
-            if both.broken is None:
+            if found is None:
                 self.note(rule, Result(None, tally[rule], both.trouble))
+            elif found.code == rule:
+                finish(rule, Result(found, tally[rule]), test)
             else:
+                # The other rule stopped the test of both, so test this one alone.
                 finish(rule, replay(rule, test), test)
+            if (
+                {"free", "hidden"} <= self.subject.seen
+                and "swapped" not in self.subject.seen
+                and rule not in self.findings
+            ):
+                self.missed = True
+                self.not_tested[rule] = (
+                    "secrets in the actions of a free rule, because no other legal action was "
+                    "found. Give check_game some with examples="
+                )
 
     def _new_process(self, again: Again) -> None:
         """Note what the matches in new processes showed."""
@@ -261,6 +275,8 @@ class _Run:
             self.findings["repeatable"] = Finding("repeatable", message, steps)
         elif again.missing is not None:
             self.not_tested["repeatable"] = f"the part in a new process, because {again.missing}"
+            # A game that only this process can load may depend on something outside it.
+            self.missed = self.missed or again.failed
 
     def _ends(self, played: list[Table], failed: list[BrokenError]) -> None:
         """Count the matches that ended, and play some more to their end."""
@@ -360,8 +376,8 @@ def check_game(
     """Test a game against the rules in `specs/games/README.md`.
 
     It plays many random matches in this process, and some again in new processes. The same
-    arguments give the same report, except for the times. A slow game gets fewer matches, as
-    `Report.counted` shows.
+    arguments give the same report, except for the times. But each check stops after about ten
+    seconds, so a slow game or a busy computer gets fewer matches, as `Report.counted` shows.
 
     Args:
         game: The game's class. Define it at the top of a module, so that a new process can find it.
