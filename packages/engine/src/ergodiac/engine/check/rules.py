@@ -18,10 +18,14 @@ from pydantic import BaseModel
 from ergodiac.core.boundary import GameError, Position, Reply
 from ergodiac.engine.check.choose import Chooser, mutate
 from ergodiac.engine.check.table import (
+    MOST_STEPS,
     BrokenError,
+    Failures,
     Replay,
+    StuckError,
     Subject,
     Table,
+    accept,
     base_action,
     choose_action,
     is_position,
@@ -44,7 +48,8 @@ __all__ = [
 ]
 
 _NOTABLE_MS = 5
-_FAULTS = ("timeout", "invalid", "crash", "protocol", "limit_exceeded")
+_REFUSE_STEPS = 40
+_LONGEST = 100_000
 
 
 type Matches = Callable[[], Table]
@@ -188,7 +193,7 @@ def _ask(replay: Replay, position: Position, chooser: Chooser) -> None:
 
     try:
         first = match.outcome()
-    except Exception:  # noqa: BLE001  # reason: the check `score` reports a game without a result
+    except (Exception, SystemExit):  # noqa: BLE001  # reason: the check `score` reports a game without a result
         first = None
     if first is not None:
         compare("outcome", match.outcome(), first)
@@ -200,7 +205,7 @@ def _ask(replay: Replay, position: Position, chooser: Chooser) -> None:
                 action = mutate({"kind": rule.kind}, request.observation, chooser)
                 try:
                     reason = match.refuse(seat, deepcopy(action))
-                except Exception:  # noqa: BLE001, S112  # reason: the check `refuse` reports this
+                except (Exception, SystemExit):  # noqa: BLE001, S112  # reason: the check `refuse` reports this
                     continue
                 compare("refuse", match.refuse(seat, action), reason)
         compare("default_action", match.default_action(seat), request.default)
@@ -246,25 +251,34 @@ def questions(match: Matches, chooser: Chooser) -> int:
         if positions:
             try:
                 _ask(asked, next(left), chooser)
-            except Exception as error:
+            except (Exception, SystemExit) as error:
                 message = f"Asking again went wrong: {error}. {_QUESTIONS}"
                 raise BrokenError(message, asked.steps()) from error
     return 1
 
 
-def refuse(subject: Subject, chooser: Chooser) -> int:
-    """For a free rule, any JSON is either refused with a reason or applied."""
+def refuse(subject: Subject, chooser: Chooser, failed: list[BrokenError]) -> int:
+    """For a free rule, any JSON is either refused with a reason or applied.
+
+    Args:
+        subject: The game.
+        chooser: Makes the choices.
+        failed: Gets a match that failed for another reason.
+
+    Returns:
+        How many actions were tried.
+    """
     table = subject.table(chooser)
     count = 0
     table.start()
-    while not table.position.over and len(table.replies) < 40:  # noqa: PLR2004  # reason: enough steps, because each has several actions
+    while not table.position.over and len(table.replies) < _REFUSE_STEPS:
         replies: list[Reply] = []
         odd = False
         for request in table.position.requests:
             action = choose_action(table, request, chooser)
             free = [rule.kind for rule in request.legal if rule.free]
             for _ in range(1 + chooser.below(4) if free else 0):
-                base = base_action(table, request, chooser.one(free))
+                base = base_action(table, request, chooser.one(free), chooser)
                 tried = mutate(base, request.observation, chooser)
                 subject.seen.add("free")
                 note = f"then refuse({request.seat}, {json.dumps(tried)})"
@@ -279,16 +293,14 @@ def refuse(subject: Subject, chooser: Chooser) -> int:
                 count += 1
                 if reason is None:
                     action = tried
-                    table.accepted[str(tried["kind"])] = tried
-                elif not reason.strip():
-                    message = "refuse() gave an empty reason. Say what is wrong with the action."
-                    raise BrokenError(message, table.steps(note))
+                    accept(table, request, tried)
             odd = odd or any(rule == action["kind"] for rule in free)
             replies.append(Reply(seat=request.seat, action=action))
         try:
             table.step(replies)
         except GameError as error:
             if not odd:
+                failed.append(_wrong_answer(table, error))
                 raise
             message = (
                 f"The game failed after an action that refuse() allowed: {error}. If the action is "
@@ -304,26 +316,29 @@ def ends(subject: Subject, chooser: Chooser, left: list[int], failed: list[Broke
     Args:
         subject: The game.
         chooser: Makes the choices.
-        left: How many steps this check may still play, in a list so that it can change.
+        left: How many steps this check may still play, and how many it had at the start.
         failed: Gets a match that failed, which the check `answers` may not have reached.
 
     Returns:
         1 if the match was played to its end.
     """
     most = subject.about.max_steps
-    allowed = min(most, max(left[0], 0))
+    # The first match may be longer than all the others together.
+    allowed = min(most, _LONGEST if left[0] == left[1] else max(left[0], 0))
     table = subject.table(chooser)
     try:
         for _ in play(table, chooser, allowed):
             pass
     except GameError as error:
-        message = f"The game sent a wrong answer or failed: {error}."
-        failed.append(BrokenError(message, table.steps()))
+        failed.append(_wrong_answer(table, error))
         raise
     finally:
         left[0] -= len(table.replies)
     if table.position.over:
         return 1
+    if allowed == _LONGEST:
+        message = f"a whole match has more than {_LONGEST} steps. Test it with shorter settings"
+        raise StuckError(message)
     if allowed < most:
         return 0
     message = (
@@ -363,52 +378,43 @@ def score(subject: Subject, chooser: Chooser) -> int:
     return count
 
 
-def forfeits(subject: Subject, chooser: Chooser, usual: int) -> int:
-    """The game goes on when a player forfeits, and with every fault if it handles them.
+def forfeits(subject: Subject, chooser: Chooser, usual: int, failed: list[BrokenError]) -> int:
+    """The game goes on to its end when players forfeit, and with every fault if it handles them.
 
     Args:
         subject: The game.
         chooser: Makes the choices.
         usual: How many steps a match usually has.
+        failed: Gets a match that failed before anybody left.
 
     Returns:
         1 if a player forfeited or had a fault.
     """
     table = subject.table(chooser)
-    table.start()
-    kinds = ("", "", "", "forfeit", *(_FAULTS if subject.about.handles_faults else ()))
-    # Without this, a forfeit late in a match would be rare. A match that ends first shows nothing.
-    quiet = chooser.below(min(max(usual, 1), 12))
-    used = False
-    while not table.position.over and len(table.replies) < 60:  # noqa: PLR2004  # reason: enough steps after a forfeit
-        replies: list[Reply] = []
-        # Sometimes everybody who is asked forfeits in the same step.
-        everybody = len(table.replies) >= quiet and chooser.below(4) == 1
-        for request in table.position.requests:
-            kind = chooser.one(kinds) if len(table.replies) >= quiet else ""
-            kind = "forfeit" if everybody else kind
-            if kind == "forfeit":
-                replies.append(Reply(seat=request.seat, forfeit=True))
-            elif kind:
-                replies.append(Reply(seat=request.seat, fault=kind))
-            else:
-                action = choose_action(table, request, chooser)
-                replies.append(Reply(seat=request.seat, action=action))
-            used = used or bool(kind)
-        try:
-            table.step(replies)
-        except GameError as error:
-            if not used:
-                raise
-            message = (
-                f"The game failed after a player forfeited or had a fault: {error}. "
-                "apply() must deal with turn.forfeits, and with turn.faults if handles_faults is "
-                "set, and to_act() must leave out a player who forfeited."
-            )
-            raise BrokenError(message, table.steps()) from error
-        if used and not table.position.over:
-            _check_score(table)
-    return int(used)
+    failures = Failures(subject, chooser, usual)
+    most = subject.about.max_steps
+    try:
+        for position in play(table, chooser, most, failures):
+            # The result of a long match is not checked after every step, which would take long.
+            if failures.used and not position.over and len(table.replies) < MOST_STEPS:
+                _check_score(table)
+    except GameError as error:
+        if not failures.used:
+            failed.append(_wrong_answer(table, error))
+            raise
+        message = (
+            f"The game failed in a match in which a player had forfeited or had a fault: {error}. "
+            "If that is the reason: apply() must deal with turn.forfeits, and with turn.faults if "
+            "handles_faults is set, and to_act() must leave out a player who forfeited."
+        )
+        raise BrokenError(message, table.steps()) from error
+    if failures.used and not table.position.over:
+        message = (
+            f"After a forfeit or a fault, the match was not over after {most} steps, which is "
+            "max_steps. Make sure that the game ends without the players who left."
+        )
+        raise BrokenError(message, table.steps())
+    return int(failures.used)
 
 
 def separate(match: Matches, chooser: Chooser) -> int:

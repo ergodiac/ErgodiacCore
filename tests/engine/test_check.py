@@ -288,15 +288,38 @@ def test_a_players_own_card_is_not_a_leak(game: type[HighCard]):
 
 @pytest.mark.parametrize("game", [LateLeak, LeakyRule, LeakyEvent])
 def test_a_leak_is_found(game: type[HighCard]):
-    report = check_game(game, matches=25)
+    report = check_game(game, matches=25, shorten=30)
     assert codes(report) == {"secrets"}, str(report)
     (finding,) = report.findings
     assert finding.steps is not None
     assert "change the shuffle in the stream 'deck'" in finding.steps.note
 
 
+def test_a_leak_of_an_action_is_found():
+    class OpenBids(HighCard):
+        """The bets are secret by the state, but the next player sees them."""
+
+        def apply(self, turn: Turn) -> None:
+            self.out |= turn.forfeits
+            amount = turn.actions[self.turn]["amount"] if self.turn in turn.actions else -1
+            self.bets.append(amount)
+            self.next_turn()
+            if self.is_over():
+                self.emit("showdown", {"cards": self.cards, "bets": self.bets})
+
+        def state(self) -> dict[str, object]:
+            state = super().state()
+            return state if self.is_over() else state | {"bets": hidden(self.bets, [])}
+
+    report = check_game(OpenBids, matches=25, shorten=30)
+    assert codes(report) == {"secrets"}, str(report)
+    (finding,) = report.findings
+    assert finding.steps is not None
+    assert "in one of two matches, player" in finding.steps.note
+
+
 def test_a_late_leak_has_the_steps_that_lead_to_it():
-    (finding,) = check_game(LateLeak, matches=25).findings
+    (finding,) = check_game(LateLeak, matches=25, shorten=60).findings
     assert finding.steps is not None
     assert finding.steps.players == 2
     assert len(finding.steps.replies) == 4
@@ -401,8 +424,36 @@ def test_an_unfinished_class_gets_a_report():
 def test_wrong_arguments_are_refused():
     with pytest.raises(ConfigError):
         check_game(TakeStones, {"stones": -1})
+    for value in (float("nan"), 2**60, {1, 2}, object()):
+        with pytest.raises(ConfigError):
+            check_game(TakeStones, {"stones": value})
     with pytest.raises(ValueError, match="matches"):
         check_game(TakeStones, matches=0)
+    with pytest.raises(ValueError, match="an example"):
+        check_game(Orders, examples=[{"orders": [1]}])
+
+
+def test_a_free_rule_needs_an_action_besides_the_default():
+    class Password(Orders):
+        """The names of the fields cannot be guessed, and the default says nothing about them."""
+
+        def default_action(self, seat: int) -> dict[str, object] | None:
+            return {"kind": "orders"}
+
+        def refuse(self, seat: int, action: Action) -> str | None:
+            if action.keys() == {"kind"} or action == {"kind": "orders", "password": "aGqw81"}:
+                return None
+            return "wrong"
+
+        def apply(self, turn: Turn) -> None:
+            self.turns = 9 if turn.forfeits else self.turns + 1
+
+    report = check_game(Password, matches=20)
+    assert not report.findings
+    assert not report.passed
+    assert "examples=" in report.not_tested["refuse"]
+    found = check_game(Password, matches=20, examples=[{"kind": "orders", "password": "aGqw81"}])
+    assert found.passed, str(found)
 
 
 def test_a_missing_hypothesis_is_explained():

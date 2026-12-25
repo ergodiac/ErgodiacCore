@@ -56,8 +56,9 @@ The runner counts the steps. After `max_steps` it sends `stop`.
 - `observe`, `legal`, `default_action` and `refuse` are asked only about a player who must act now.
 - A game with a `free` rule must define `refuse`.
 - Answering a question must not change the match, draw a random value or announce an event.
-- An observation, a legal rule, a default action, a reason and an event must not reveal to a player anything that the
-  state marks as hidden from them.
+- The state must hold every value that is a secret from some player, marked with who knows it.
+- Nothing else may reveal to a player what the state marks as hidden from them: not an observation, a
+  legal rule, a default action, a reason, an event or the result, and not who is asked next.
 - The state must not show a player anything that the game has not told them.
 
 ## The checks on every answer
@@ -97,13 +98,26 @@ means "tested", not "proved".
 | `refuse` | For a `free` rule, any JSON is either refused with a reason or applied without a failure |
 | `ends` | A match of random legal actions ends within `max_steps` |
 | `score` | `stop` gives a valid result after any step |
-| `forfeits` | The game goes on correctly when any player forfeits at any time, and with every fault if it handles them |
+| `forfeits` | The game goes on to its end within `max_steps` when any player forfeits at any time, and with every fault if it handles them |
 | `separate` | Matches that take turns in one process give the same bytes as matches that run alone |
-| `secrets` | If two matches look the same to a player, by the markers in the state and that player's own actions, then the player's observations, legal rules, default actions, reasons and events are the same |
+| `secrets` | If two matches look the same to a player, by the markers in the state and that player's own actions, then the player is asked at the same moments, and the observations, legal rules, default actions, reasons, events and the result's `detail` are the same |
 | `markers` | If two matches have told a player the same, by observations, legal rules, events and that player's own actions, then the state shows that player the same |
 | `speed` | No step takes longer than `max_step_ms` |
 
-For `secrets` and `markers`, the checker plays a match, changes one random draw, and plays the same
-actions again. A pair of matches counts only up to the point where the two differ for the player in
-the way that the rule allows. The report must say how many pairs counted, because a check with none
-has shown nothing.
+For `secrets` and `markers`, the checker plays a match, changes one random draw or one action of one
+player, and plays everything else in the same way again. A pair of matches counts only up to the
+point where the two differ for the player in the way that the rule allows. The report must say how
+many pairs counted, because a check with none has shown nothing.
+
+If two matches differ in what a player is told but in no hidden value, they differ in something
+public, such as a roll that everybody heard. That is not a failure. So the checker cannot see a leak
+of a secret that the state does not hold.
+
+These it also cannot see, or sees only by chance:
+
+- a mistake that needs a rare value, a rare position or a long match. The report says so if it left
+  out the later part of long matches;
+- a mistake in a `free` rule behind an action that was never tried. The checker needs examples of real
+  actions, and a game in which it found none that `refuse` allows, except the default, does not pass;
+- what the state shows to a player who is never asked again, before the end of the match;
+- a method that never returns. The checker then waits for ever, so stop it from outside.

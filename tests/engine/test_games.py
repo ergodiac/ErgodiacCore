@@ -11,6 +11,7 @@ from concurrent.futures import Future, ProcessPoolExecutor
 import pytest
 from broken_games import ALSO, BROKEN, CORRECT
 from kuhn_poker import KuhnPoker
+from more_games import MORE_ALSO, MORE_BROKEN, MORE_CORRECT, TRADE, FaultShowsCard, Trades
 from power_market import PowerMarket
 from sealed_bid import SealedBid
 from take_stones import TakeStones
@@ -24,11 +25,28 @@ EXAMPLES: dict[GameClass, dict[str, object]] = {
     KuhnPoker: {"hands": 5},
     PowerMarket: {"periods": 10},
 }
-RIGHT: dict[GameClass, dict[str, object]] = {**{game: {} for game in CORRECT}, **EXAMPLES}
-WRONG = [(code, game) for code, games in BROKEN.items() for game in games]
+RIGHT: dict[GameClass, dict[str, object]] = {
+    **{game: {} for game in (*CORRECT, *MORE_CORRECT)},
+    **EXAMPLES,
+}
+WRONG = [
+    (code, game)
+    for broken in (BROKEN, MORE_BROKEN)
+    for code, games in broken.items()
+    for game in games
+]
+ALLOWED = ALSO | MORE_ALSO
 # A slow game, or one that never ends, takes long, and any match shows its mistake. A mistake that
 # only the last state shows is rare.
-MATCHES = {"speed": 3, "ends": 8, "markers": 30}
+MATCHES = {"speed": 3, "ends": 4, "markers": 30}
+# It needs a fault, and then a change to the card of that player.
+RARE: dict[GameClass, int] = {FaultShowsCard: 60}
+
+
+def examples(game: GameClass) -> list[dict[str, object]]:
+    if game is PowerMarket:
+        return [{"kind": "trade", "orders": [{"side": "buy", "quantity": 1, "limit": 60}]}]
+    return [TRADE] if issubclass(game, Trades) else []
 
 
 @pytest.fixture(scope="module")
@@ -37,11 +55,15 @@ def reports() -> Iterator[dict[GameClass, Future[Report]]]:
     context = multiprocessing.get_context("spawn")
     with ProcessPoolExecutor(os.cpu_count(), mp_context=context) as pool:
         started = {
-            game: pool.submit(check_game, game, config, matches=15)
+            game: pool.submit(check_game, game, config, examples=examples(game), matches=15)
             for game, config in RIGHT.items()
         }
-        for code, game in WRONG:
-            started[game] = pool.submit(check_game, game, matches=MATCHES.get(code, 15), shorten=0)
+        # The longest first, so that nothing waits for them at the end.
+        for code, game in sorted(WRONG, key=lambda wrong: wrong[0] not in {"ends", "speed"}):
+            matches = RARE.get(game, MATCHES.get(code, 15))
+            started[game] = pool.submit(
+                check_game, game, examples=examples(game), matches=matches, shorten=0
+            )
         yield started
         pool.shutdown(cancel_futures=True)
 
@@ -59,5 +81,5 @@ def test_a_broken_game_is_caught(
     report = reports[game].result()
     found = {finding.code for finding in report.findings}
     assert found, str(report)
-    assert found <= {code} | ALSO.get(game, set()), str(report)
+    assert found <= {code} | ALLOWED.get(game, set()), str(report)
     assert not report.passed

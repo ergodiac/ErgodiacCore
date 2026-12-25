@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Self, cast, final
@@ -133,7 +134,8 @@ class Again:
                 "a new process cannot import the game. Define its class at the top of a module"
             )
             return
-        path = os.pathsep.join(str(Path(entry).absolute()) for entry in sys.path)
+        # This process may find the game through its own folder, which the new ones do not run in.
+        path = os.pathsep.join(str(Path(entry).absolute()) for entry in [*sys.path, ""])
         code = "from ergodiac.engine.check.process import main; main()"
         own = os.environ.get("PYTHONHASHSEED")
         for hash_seed in _HASH_SEEDS:
@@ -143,6 +145,8 @@ class Again:
                     stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,
+                    # A game must not depend on the folder that it runs in.
+                    cwd=tempfile.gettempdir(),
                     env={
                         **os.environ,
                         "PYTHONPATH": path,
