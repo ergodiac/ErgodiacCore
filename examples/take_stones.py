@@ -30,6 +30,7 @@ class TakeStones(Environment[TakeStonesConfig]):
         self.stones = self.config.stones
         self.turn = self.rng.stream("first_player").randint(0, 1)
         self.winner: int | None = None
+        self.reason = "unfinished"
 
     def to_act(self) -> dict[int, str]:
         return {self.turn: "take"}
@@ -42,13 +43,13 @@ class TakeStones(Environment[TakeStonesConfig]):
 
     def apply(self, turn: Turn) -> None:
         if turn.forfeits:
-            self.winner = 1 - self.turn
+            self.winner, self.reason = 1 - self.turn, "forfeit"
             return
         count = turn.actions[self.turn]["count"]
         self.stones -= count
         self.emit("taken", {"player": self.turn, "count": count})
         if self.stones == 0:
-            self.winner = self.turn
+            self.winner, self.reason = self.turn, "last_stone"
         self.turn = 1 - self.turn
 
     def is_over(self) -> bool:
@@ -56,8 +57,8 @@ class TakeStones(Environment[TakeStonesConfig]):
 
     def outcome(self) -> Outcome:
         if self.winner is None:
-            return Outcome(scores=(0.5, 0.5), reason="unfinished")
-        return Outcome(scores=(1 - self.winner, self.winner), reason="last_stone")
+            return Outcome(scores=(0.5, 0.5), reason=self.reason)
+        return Outcome(scores=(1 - self.winner, self.winner), reason=self.reason)
 
     def state(self) -> dict[str, object]:
         return {"stones": self.stones, "turn": self.turn}

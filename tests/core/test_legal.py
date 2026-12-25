@@ -5,7 +5,7 @@ import json
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from pydantic import TypeAdapter, ValidationError
+from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from ergodiac.core.legal import LegalAction, LegalActions, Violation, violation
 
@@ -175,3 +175,33 @@ def test_the_shortest_list_and_repeats_are_checked():
     assert violation({"kind": "a", "x": []}, short) is not None
     again = one({"items": [1, 2], "max_items": 3, "repeats": True})
     assert violation({"kind": "a", "x": [1, 1, 1]}, again) is None
+
+
+@pytest.mark.parametrize(
+    ("item", "reply", "legal"),
+    [(1.0, 1, True), (1, True, False), ([1, 2], [2, 1], False), ({"a": [1]}, {"a": [1.0]}, True)],
+)
+def test_items_of_a_list_compare_as_json_values(item, reply, legal):
+    rule = one({"items": [item, "other"], "max_items": 2})
+    assert (violation({"kind": "a", "x": ["other", reply]}, rule) is None) == legal
+
+
+def test_equal_numbers_are_the_same_item():
+    with pytest.raises(ValidationError, match="items must be different"):
+        one({"items": [1, 1.0], "max_items": 2})
+
+
+def test_a_long_list_is_checked_without_comparing_every_pair():
+    class Counted(int):
+        compared = 0
+
+        def __eq__(self, other):
+            Counted.compared += 1
+            return super().__eq__(other)
+
+        __hash__ = int.__hash__
+
+    rule = one({"items": list(range(1000)), "max_items": 1000, "repeats": True})
+    reply: list[JsonValue] = [Counted(999)] * 1000
+    assert violation({"kind": "a", "x": reply}, rule) is None
+    assert Counted.compared < 10_000

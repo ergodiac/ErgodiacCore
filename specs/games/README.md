@@ -53,8 +53,10 @@ The runner counts the steps. After `max_steps` it sends `stop`.
 - `refuse` must give a reason for every action that the game cannot apply, whatever is in it.
 - A result must be given at the end and after `stop`, with one score for each player. Its `forfeits`
   must include every player who forfeited.
+- `observe`, `legal`, `default_action` and `refuse` are asked only about a player who must act now.
+- A game with a `free` rule must define `refuse`.
 - Answering a question must not change the match, draw a random value or announce an event.
-- An observation, a legal rule, a reason and an event must not reveal to a player anything that the
+- An observation, a legal rule, a default action, a reason and an event must not reveal to a player anything that the
   state marks as hidden from them.
 - The state must not show a player anything that the game has not told them.
 
@@ -66,12 +68,18 @@ blamed.
 | Check | Limit |
 |---|---|
 | Size of a position | `max_bytes`, which is 262,144 unless the game says otherwise, and at most 1,048,576 |
-| The bytes `,`, `[` and `{` in a position | 100,000 |
+| Size of any other answer | `max_bytes`. For `describe` it is 1,048,576 |
+| The bytes `,`, `[` and `{` in an answer | 100,000 |
 | Format | Exactly the fields in `ergodiac.core.boundary`. An unknown field is an error |
 | Numbers and text | As in a replay: finite, integers within 2^53 - 1, no half of a surrogate pair |
+| Depth of the game's data | 64 levels |
+| Names of the game, kinds, phases and fields | `^[a-z][a-z0-9_]{0,63}$` |
+| Legal rules | Up to 1000 for a player, with up to 1000 values in a field and up to 1000 items in a list |
+| Properties | Up to 1000 players and 1,000,000 steps, and `min_players` is not more than `max_players` |
 | Markers for hidden values | Only in the state and in event payloads, and well formed |
 | Players | They exist, and they follow the rules above |
-| The default action | It is legal |
+| The default action | It is legal. The game's side also asks `refuse` about it if its rule is `free` |
+| The actions in a step | They are legal. This is the runner's part, so the match is not voided |
 
 The time for a step, `max_step_ms`, is checked by the runner's supervision and not by these.
 
@@ -91,7 +99,7 @@ means "tested", not "proved".
 | `score` | `stop` gives a valid result after any step |
 | `forfeits` | The game goes on correctly when any player forfeits at any time, and with every fault if it handles them |
 | `separate` | Matches that take turns in one process give the same bytes as matches that run alone |
-| `secrets` | If two matches look the same to a player, by the markers in the state and that player's own actions, then the player's observations, legal rules, reasons and events are the same |
+| `secrets` | If two matches look the same to a player, by the markers in the state and that player's own actions, then the player's observations, legal rules, default actions, reasons and events are the same |
 | `markers` | If two matches have told a player the same, by observations, legal rules, events and that player's own actions, then the state shows that player the same |
 | `speed` | No step takes longer than `max_step_ms` |
 

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:ergodiac:schema:legal-action:1",
   "additionalProperties": false,
-  "description": "One kind of action that is legal now.\n\nAn action is a JSON object with a `kind` and exactly the fields listed here:\n\n- `{\"kind\": \"draw\"}` allows only that action.\n- `{\"kind\": \"bid\", \"fields\": {\"amount\": {\"min\": 0, \"max\": 5}}}` allows\n  `{\"kind\": \"bid\", \"amount\": 3}`.\n- `{\"kind\": \"order\", \"free\": true}` allows any fields. The game's published action format still\n  applies. Use it only when listing the choices is not practical.",
+  "description": "One kind of action that is legal now.\n\nAn action is a JSON object with a `kind` and exactly the fields listed here:\n\n- `{\"kind\": \"draw\"}` allows only that action.\n- `{\"kind\": \"bid\", \"fields\": {\"amount\": {\"min\": 0, \"max\": 5}}}` allows\n  `{\"kind\": \"bid\", \"amount\": 3}`.\n- `{\"kind\": \"order\", \"free\": true}` allows any fields. The game then checks them itself, and\n  documents what it accepts. Use it only when listing the choices is not practical.",
   "properties": {
     "kind": {
       "$ref": "#/$defs/Name",
@@ -62,7 +62,8 @@
           "type": "integer"
         },
         "max_items": {
-          "description": "The longest list allowed.",
+          "description": "The longest list allowed, which is at most 1000.",
+          "maximum": 1000,
           "minimum": 0,
           "type": "integer"
         },

@@ -9,6 +9,7 @@ from typing import cast
 
 from pydantic import JsonValue
 
+from ergodiac.core.boundary import plain
 from ergodiac.core.legal import Items, LegalAction, Number, Option
 
 __all__ = ["allow", "allow_any", "integer", "number", "one_of", "simplest", "some_of"]
@@ -26,7 +27,14 @@ def allow(kind: str, **fields: Number | Option | Items) -> LegalAction:
 
     Returns:
         The rule.
+
+    Raises:
+        TypeError: If a field has a value and not a rule.
     """
+    for name, rule in cast("dict[str, object]", fields).items():
+        if not isinstance(rule, Number | Option | Items):
+            message = f"{name} needs a rule, such as integer(0, 5) or one_of([1, 2]), not a value"
+            raise TypeError(message)
     return LegalAction(kind=kind, fields=fields)
 
 
@@ -72,6 +80,13 @@ def number(low: float, high: float) -> Number:
     return Number(min=low, max=high, integer=False)
 
 
+def _choices(values: Iterable[object]) -> tuple[JsonValue, ...]:
+    if isinstance(values, set | frozenset):
+        message = "a set has no fixed order, so matches could differ. Use sorted(...)"
+        raise TypeError(message)
+    return tuple(plain(value, f"value {i} in legal") for i, value in enumerate(values))
+
+
 def one_of(values: Iterable[object]) -> Option:
     """Let a field hold one of the listed values.
 
@@ -80,8 +95,11 @@ def one_of(values: Iterable[object]) -> Option:
 
     Returns:
         The rule for the field.
+
+    Raises:
+        TypeError: If the values are in a set.
     """
-    return Option(options=cast("tuple[JsonValue, ...]", tuple(values)))
+    return Option(options=_choices(values))
 
 
 def some_of(
@@ -91,15 +109,17 @@ def some_of(
 
     Args:
         values: Up to 1000 different values, which must be plain data.
-        at_most: The longest list allowed.
+        at_most: The longest list allowed, which is at most 1000.
         at_least: The shortest list allowed.
         repeats: Whether a value may appear more than once.
 
     Returns:
         The rule for the field.
+
+    Raises:
+        TypeError: If the values are in a set.
     """
-    items = cast("tuple[JsonValue, ...]", tuple(values))
-    return Items(items=items, min_items=at_least, max_items=at_most, repeats=repeats)
+    return Items(items=_choices(values), min_items=at_least, max_items=at_most, repeats=repeats)
 
 
 def _lowest(rule: Number | Option | Items) -> JsonValue:

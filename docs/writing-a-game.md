@@ -41,6 +41,7 @@ class TakeStones(Environment[TakeStonesConfig]):
         self.stones = self.config.stones
         self.turn = self.rng.stream("first_player").randint(0, 1)
         self.winner: int | None = None
+        self.reason = "unfinished"
 
     def to_act(self) -> dict[int, str]:
         return {self.turn: "take"}
@@ -53,13 +54,13 @@ class TakeStones(Environment[TakeStonesConfig]):
 
     def apply(self, turn: Turn) -> None:
         if turn.forfeits:
-            self.winner = 1 - self.turn
+            self.winner, self.reason = 1 - self.turn, "forfeit"
             return
         count = turn.actions[self.turn]["count"]
         self.stones -= count
         self.emit("taken", {"player": self.turn, "count": count})
         if self.stones == 0:
-            self.winner = self.turn
+            self.winner, self.reason = self.turn, "last_stone"
         self.turn = 1 - self.turn
 
     def is_over(self) -> bool:
@@ -67,8 +68,8 @@ class TakeStones(Environment[TakeStonesConfig]):
 
     def outcome(self) -> Outcome:
         if self.winner is None:
-            return Outcome(scores=(0.5, 0.5), reason="unfinished")
-        return Outcome(scores=(1 - self.winner, self.winner), reason="last_stone")
+            return Outcome(scores=(0.5, 0.5), reason=self.reason)
+        return Outcome(scores=(1 - self.winner, self.winner), reason=self.reason)
 
     def state(self) -> dict[str, object]:
         return {"stones": self.stones, "turn": self.turn}
@@ -92,8 +93,9 @@ A match goes like this. `setup` runs once. Then, until `is_over()` is true, the 
 `apply`.
 
 **Only `setup` and `apply` change the match.** The other six answer a question about it. They may be
-called at any time and more than once, so they must not change anything, draw random values, or call
-`emit` or `debug`.
+called more than once, so they must not change anything, draw random values, or call `emit` or
+`debug`. `observe` and `legal` are asked only about a player whom `to_act` names, and never after the
+end. `is_over`, `outcome` and `state` must work at any time.
 
 Each match gets its own object. Keep everything about the match in `self`, and nothing in global
 variables or class attributes. Many matches can run side by side in one process.
@@ -108,7 +110,9 @@ variables or class attributes. Many matches can run side by side in one process.
 | `self.emit(kind, payload, visible_to=...)` | Announces that something happened |
 | `self.debug(text)` | Leaves a message that only the organiser sees |
 
-You cannot write your own `__init__`. Use `setup`.
+You cannot write your own `__init__`. Use `setup`. The names in this table and the names of the
+methods are taken, so keep the cards in `self.cards` and not in `self.state`. An event is copied when
+you emit it, so you may change the payload afterwards.
 
 ### Settings
 
@@ -118,6 +122,9 @@ Give each one a default, limits and a description. `Field` comes from
 match starts. A setting that depends on another can be checked with pydantic's `model_validator`.
 
 A game without settings uses `Environment[NoConfig]`.
+
+Every bot gets the settings at the start of the match, so they must not hold secrets, and `observe`
+does not need to repeat them.
 
 ### Random values
 
@@ -146,7 +153,8 @@ numbers that are not finite, and whole numbers beyond 2^53 - 1.
 ## Who acts
 
 `to_act` returns the phase for each player who must act. The phase is a short name for what is being
-asked, such as `bid`, so that a bot knows which question it is answering.
+asked, such as `bid`, so that a bot knows which question it is answering. It uses small letters,
+digits and `_`.
 
 - **Turns:** return one player, as in `{self.turn: "take"}`.
 - **Everybody at once:** return several, as in `{0: "bid", 1: "bid"}`. None of them sees another's
@@ -155,6 +163,15 @@ asked, such as `bid`, so that a bot knows which question it is answering.
   then `discard`.
 
 Until the game is over, somebody must always act. Never ask a player who has forfeited.
+
+## What a player sees
+
+`observe` returns everything that the player may know and needs in order to act. Include what the
+others did since the player's last turn. An organiser can choose to send events to the bots as well,
+but a bot must be able to play without them.
+
+Nobody is asked after the end, so no bot sees the last position. Each gets its own score, its rank
+and the reason. Emit an event for anything about the end that a replay should show.
 
 ## Legal actions
 
@@ -174,6 +191,9 @@ The library checks each reply before your game sees it, so `apply` never gets an
 the same reason, everything that `legal` allows must work in `apply`. An action must have every field
 in its rule and no others.
 
+A player may have up to 1000 rules, and a field up to 1000 values. Give `one_of` and `some_of` a list
+and not a set, because the order of a set can differ between runs.
+
 The rules are sent to the player, so they must not reveal anything hidden.
 
 **When the choices cannot be listed**, such as a list of orders, use `allow_any("orders")` and define
@@ -182,11 +202,22 @@ illegal, or `None` if it is fine. Check everything there, including the type of 
 the action comes straight from a bot.
 
 ```python
-def refuse(self, seat, action):
-    if not isinstance(action.get("orders"), list):
-        return "orders must be a list"
+def default_action(self, seat: int) -> dict[str, object]:
+    return {"kind": "orders", "orders": []}
+
+
+def refuse(self, seat: int, action: Action) -> str | None:
+    if set(action) != {"kind", "orders"} or not isinstance(action["orders"], list):
+        return "give a list of orders, and nothing else"
     return None
 ```
+
+Remember that in Python `True` is also an `int`. Say in the game's description what a bot can send,
+because the rule does not tell it. Without `default_action`, a player whose bot fails has to forfeit.
+[`examples/power_market.py`](../examples/power_market.py) is a whole game of this kind.
+
+**Money and other decimals** are easiest as whole numbers, such as cents: `price=integer(0, 10_000)`.
+Sums are then exact.
 
 ## Applying a turn
 
@@ -199,12 +230,15 @@ def refuse(self, seat, action):
 | `turn.faults` | The players whose bot failed, and how. Always empty unless you set `handles_faults` |
 
 **Every game must deal with forfeits**, and you decide how they are punished. In a game for two, the
-other player usually wins. In a larger one, play may go on without them.
+other player usually wins. In a larger one, play may go on without them. In a game for one, give a
+score that is no better than doing nothing. Several players can forfeit in the same step, even all of
+them. If `apply` keeps them, as in `self.out |= turn.forfeits`, then `to_act` and `is_over` can use it.
 
 When a bot is late, crashes or sends an illegal action, the competition's settings normally decide:
 the library uses a default action, or the player forfeits. Your game sees only the result. The
 default action is the first legal one, with the lowest value in each field. Replace
-`default_action(seat)` if that is a bad choice, or return `None` if there is no safe one.
+`default_action(seat)` if that is a bad choice, or return `None` if there is no safe one. The player
+then forfeits.
 
 If your rules have their own penalty for a failed bot, set `handles_faults=True` in the properties.
 `turn.faults` then holds `timeout`, `invalid`, `crash`, `protocol` or `limit_exceeded` for that
@@ -231,7 +265,7 @@ Two methods must be right, or your game leaks secrets.
   not know, with the players who do know it. Use `hidden(value, [])` if nobody does, as for a deck.
 
 ```python
-def state(self):
+def state(self) -> dict[str, object]:
     return {
         "hands": [hidden(hand, [seat]) for seat, hand in enumerate(self.hands)],
         "deck": hidden(self.deck, []),
@@ -243,6 +277,9 @@ When a card becomes public, stop marking it. The two must agree: what the state 
 be something that the game has told them, in an observation or an event. The number of items in a
 hidden list is hidden as well, so give it separately if players know it.
 
+Hidden means hidden from the players and from the ordinary replay. The organiser can also publish a
+copy that shows everything, so a card that nobody saw may become public after the match.
+
 ## The score
 
 `outcome` returns a score for each player, in seat order:
@@ -253,7 +290,8 @@ Outcome(scores=(3, -1), reason="all_rounds_played")
 
 - `scores` is a tuple, so write `tuple(self.points)` for a list. A higher score is better, unless the
   properties say `higher_score_wins=False`.
-- `ranks` is optional: `ranks=(1, 2, 2, 4)`, where equal players share a rank and the next is skipped.
+- `ranks` is optional. Give them if the scores alone do not say who did better, such as when a rule
+  separates equal scores. In `ranks=(1, 2, 2, 4)`, equal players share a rank and the next is skipped.
 - `reason` is a short name in small letters.
 - `detail` can hold more plain data. It is published, so it must not hold secrets.
 
@@ -292,11 +330,32 @@ position = host.start(2, MasterSeed.generate().game_seed())
 while not position.over:
     for request in position.requests:
         print(request.seat, request.observation, request.legal)
-    # The default action is always legal, so it makes the simplest player.
+    # The simplest player uses the default action. It is None in a game that has no safe one.
     position = host.step([Reply(seat=r.seat, action=r.default) for r in position.requests])
 print(position.outcome)
 ```
 
-`host.problem(seat, action)` says what is wrong with an action of your own, and
-`Reply(seat=0, forfeit=True)` tries a forfeit. A mistake in your game raises `GameError`, which names
-the method and keeps the original error.
+`host.problem(seat, action)` says what is wrong with an action of your own, and `host.step` refuses
+an illegal one. `Reply(seat=0, forfeit=True)` tries a forfeit, and `host.stop()` ends the match early
+and returns the result. A mistake in your game raises `GameError`, which names the method and keeps
+the original error.
+
+## Test it
+
+`new_game` makes a game that a test can take apart. Set up the position that you want, call the
+methods yourself, and check what happens:
+
+```python
+from ergodiac.core.env import Turn
+from ergodiac.core.local import new_game
+
+
+def test_taking_the_last_stone_wins():
+    game = new_game(TakeStones, TakeStonesConfig(stones=5), players=2)
+    game.stones, game.turn = 2, 1
+    game.apply(Turn(actions={1: {"kind": "take", "count": 2}}))
+    assert game.outcome().scores == (0, 1)
+```
+
+The same `seed=` always gives the same match, and it is 0 unless you give another. Nothing checks the
+actions here, so play some whole matches with `connect` as well.
