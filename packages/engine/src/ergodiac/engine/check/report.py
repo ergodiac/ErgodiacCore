@@ -63,7 +63,8 @@ class Steps:
 
     @override
     def __str__(self) -> str:
-        lines = [f'{self.players} players, GameSeed("{self.seed}")']
+        count = "1 player" if self.players == 1 else f"{self.players} players"
+        lines = [f'{count}, GameSeed("{self.seed}")']
         for number, replies in enumerate(self.replies[:_SHOWN_STEPS], start=1):
             lines.append(f"step {number}: {'; '.join(map(_say, replies))}")
         if (more := len(self.replies) - _SHOWN_STEPS) > 0:

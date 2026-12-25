@@ -1177,11 +1177,13 @@ ALSO: dict[GameClass, set[str]] = {
     # The mistake may first show in a match in which somebody has left.
     GoodNotChecked: {"answers", "forfeits"},
     ScoresOfThoseWhoLit: {"answers", "forfeits"},
+    # A match that does not end, does not end after a forfeit either.
+    **{game: {"forfeits"} for game in BROKEN["ends"]},
     # A wrong result ends every kind of match.
     RanksWithoutGaps: {"answers", "forfeits", "refuse"},
     # A method fails or an answer is wrong, which is also a mistake of the code `answers`.
     **{
-        game: {"answers"}
+        game: {"answers", "forfeits"}
         for game in (
             *BROKEN["legal"],
             *(game for game in BROKEN["refuse"] if game is not GoodNotChecked),

@@ -29,13 +29,16 @@ from ergodiac.engine.check.choose import Chooser, listed_action, mutate
 from ergodiac.engine.check.report import Steps
 
 __all__ = [
+    "FAULTS",
     "MOST_STEPS",
     "STOP",
     "BrokenError",
+    "Failures",
     "Replay",
     "StuckError",
     "Subject",
     "Table",
+    "accept",
     "base_action",
     "choose_action",
     "is_position",
@@ -48,6 +51,9 @@ STOP = b'{"call":"stop"}'
 
 MOST_STEPS = 200
 """How much of a long match is played, except where the whole match matters."""
+
+
+FAULTS = ("timeout", "invalid", "crash", "protocol", "limit_exceeded")
 
 
 class BrokenError(Exception):
@@ -75,6 +81,7 @@ class Subject:
         described: The answer to `describe`, as the game sent it.
         seen: What the matches had in them: `free` and `listed` rules, `draws`, `hidden` values,
             and `moved` if a change to a draw also changed a hidden value.
+        examples: Actions for the free rules, which the caller gave.
         largest_bytes: The size of the largest position.
         slowest_ms: The time of the slowest step.
     """
@@ -83,6 +90,7 @@ class Subject:
     config: JsonObject
     about: Description
     described: bytes
+    examples: tuple[JsonObject, ...] = ()
     seen: set[str] = field(default_factory=set)
     largest_bytes: int = 0
     slowest_ms: float = 0.0
@@ -94,10 +102,20 @@ class Subject:
         digest = hashlib.sha256(f"ergodiac check {chooser.below(1 << 32)}".encode())
         return Table(self, players, GameSeed(digest.hexdigest()))
 
-    def played(self, chooser: Chooser) -> "Table":
-        """Play a match of random legal actions."""
+    def played(self, chooser: Chooser, usual: int | None = None) -> "Table":
+        """Play a match of random legal actions.
+
+        Args:
+            chooser: Makes the choices.
+            usual: How many steps a match usually has. If it is given, some players forfeit, or have
+                a fault if the game handles them.
+
+        Returns:
+            The match.
+        """
         table = self.table(chooser)
-        for _ in play(table, chooser):
+        failures = None if usual is None else Failures(self, chooser, usual)
+        for _ in play(table, chooser, failures=failures):
             pass
         return table
 
@@ -297,13 +315,23 @@ class Table:
         )
 
 
-def base_action(table: Table, request: Request, kind: str) -> JsonObject:
-    """Find an action of a free kind to start from: one that worked, or the default."""
+def base_action(table: Table, request: Request, kind: str, chooser: Chooser) -> JsonObject:
+    """Find an action of a free kind to start from: an example, one that worked, or the default."""
+    examples = [action for action in table.subject.examples if action["kind"] == kind]
+    if examples and (kind not in table.accepted or chooser.below(2)):
+        return chooser.one(examples)
     if kind in table.accepted:
         return table.accepted[kind]
     if request.default is not None and request.default["kind"] == kind:
         return request.default
     return {"kind": kind}
+
+
+def accept(table: Table, request: Request, action: JsonObject) -> None:
+    """Note an action of a free kind that `refuse` allowed."""
+    table.accepted[str(action["kind"])] = action
+    if json.dumps(action) != json.dumps(request.default):
+        table.subject.seen.add("accepted")
 
 
 def choose_action(table: Table, request: Request, chooser: Chooser) -> JsonObject:
@@ -321,16 +349,19 @@ def choose_action(table: Table, request: Request, chooser: Chooser) -> JsonObjec
         StuckError: If every rule is free, and no legal action was found.
     """
     rule = chooser.one(request.legal)
+    table.subject.seen.add("free" if rule.free else "listed")
+    # The runner plays the default action when a bot fails, so it must work as well.
+    if request.default is not None and chooser.below(8) == 7:  # noqa: PLR2004  # reason: one time in eight
+        return request.default
     if not rule.free:
-        table.subject.seen.add("listed")
         return listed_action(rule, chooser)
-    table.subject.seen.add("free")
-    base = base_action(table, request, rule.kind)
+    base = base_action(table, request, rule.kind, chooser)
     tries = [mutate(base, request.observation, chooser) for _ in range(1 + chooser.below(3))]
-    for action in (*tries, base):
+    tries.insert(chooser.below(2) * len(tries), base)
+    for action in tries:
         try:
             if table.refusal(request.seat, action) is None:
-                table.accepted[rule.kind] = action
+                accept(table, request, action)
                 return action
         except GameError:
             continue  # The check `refuse` reports this.
@@ -341,13 +372,57 @@ def choose_action(table: Table, request: Request, chooser: Chooser) -> JsonObjec
     return safe
 
 
-def play(table: Table, chooser: Chooser, most: int = MOST_STEPS) -> Iterator[Position]:
+@final
+class Failures:
+    """Decides which bots fail in a match, and when."""
+
+    def __init__(self, subject: Subject, chooser: Chooser, usual: int) -> None:
+        """Choose how the bots of one match fail.
+
+        Args:
+            subject: The game.
+            chooser: Makes the choices.
+            usual: How many steps a match usually has. The first failure comes within these.
+        """
+        self._chooser = chooser
+        self._kinds = ("forfeit", *(FAULTS if subject.about.handles_faults else ()))
+        self._quiet = chooser.below(max(usual, 1))
+        # One failure alone shows best what follows from it.
+        self._once = chooser.below(2) == 1
+        self.used = False
+
+    def choose(self, step: int, seats: Sequence[int]) -> dict[int, Reply]:
+        """Choose who fails in this step, and how."""
+        if step < self._quiet or (self._once and self.used):
+            return {}
+        if self._once:
+            failing = [self._chooser.one(seats)]
+        elif self._chooser.below(4) == 1:
+            # Sometimes everybody who is asked forfeits in the same step.
+            self.used = True
+            return {seat: Reply(seat=seat, forfeit=True) for seat in seats}
+        else:
+            most = 3 + len(self._kinds)
+            failing = [seat for seat in seats if self._chooser.below(most) >= 3]  # noqa: PLR2004  # reason: three parts of a player's chances are to go on
+        self.used = self.used or bool(failing)
+        replies: dict[int, Reply] = {}
+        for seat in failing:
+            kind = self._chooser.one(self._kinds)
+            forfeit = kind == "forfeit"
+            replies[seat] = Reply(seat=seat, fault=None if forfeit else kind, forfeit=forfeit)
+        return replies
+
+
+def play(
+    table: Table, chooser: Chooser, most: int = MOST_STEPS, failures: Failures | None = None
+) -> Iterator[Position]:
     """Play a match of random legal actions.
 
     Args:
         table: The match, which has not started.
         chooser: Makes the choices.
         most: When to stop.
+        failures: Which bots fail, or None if none does.
 
     Yields:
         Each position, from the first.
@@ -356,5 +431,14 @@ def play(table: Table, chooser: Chooser, most: int = MOST_STEPS) -> Iterator[Pos
     yield table.position
     while not table.position.over and len(table.replies) < most:
         requests = table.position.requests
-        table.step([Reply(seat=r.seat, action=choose_action(table, r, chooser)) for r in requests])
+        seats = [request.seat for request in requests]
+        failed = {} if failures is None else failures.choose(len(table.replies), seats)
+        table.step(
+            [
+                failed.get(r.seat) or Reply(seat=r.seat, action=choose_action(table, r, chooser))
+                for r in requests
+            ]
+        )
         yield table.position
+    if not table.position.over and most == MOST_STEPS:
+        table.subject.seen.add("cut")

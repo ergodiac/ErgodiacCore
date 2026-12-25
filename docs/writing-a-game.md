@@ -273,7 +273,8 @@ def state(self) -> dict[str, object]:
     }
 ```
 
-When a card becomes public, stop marking it. The two must agree: what the state shows a player should
+Leave no secret out of `state()`, because the game checker can only see that you leak one that is
+there. When a card becomes public, stop marking it. The two must agree: what the state shows a player should
 be something that the game has told them, in an observation or an event. The number of items in a
 hidden list is hidden as well, so give it separately if players know it.
 
@@ -379,7 +380,11 @@ really tested, and what was not. A pass means that no match showed a fault, not 
 
 - Define the game in a module of its own, so that the checker can also import it in a new process.
 - Give it short settings, such as `check_game(TakeStones, {"stones": 5})`, if a match is long.
+- If a rule uses `allow_any`, give some real actions, because the checker cannot guess the names of
+  your fields: `examples=[{"kind": "orders", "orders": [{"good": "rope", "count": 1}]}]`. It tries
+  them, and many changed copies of them.
 - `matches=` plays more of them, and `seed=` plays others.
+- If it never finishes, one of your methods probably has a loop that never ends.
 
 An organiser runs the same checker before an event. [`specs/games/README.md`](../specs/games/README.md)
 lists the checks.

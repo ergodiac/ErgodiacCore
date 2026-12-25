@@ -1,14 +1,13 @@
 """Runs every check on a game, and writes the report."""
 
-import json
 import threading
-from collections.abc import Callable, Mapping
-from itertools import cycle
+from collections.abc import Callable, Iterable, Mapping
+from itertools import cycle, islice
 from typing import cast, final
 
 from pydantic import ValidationError
 
-from ergodiac.core.boundary import ConfigError, Description, GameError, explain
+from ergodiac.core.boundary import ConfigError, Describe, Description, GameError, explain, plain
 from ergodiac.core.env.game import GameClass, Properties
 from ergodiac.core.local import GameSide
 from ergodiac.core.models import JsonObject
@@ -31,7 +30,7 @@ from ergodiac.engine.check.rules import (
     speed,
 )
 from ergodiac.engine.check.search import Result, search, shorter, sweep
-from ergodiac.engine.check.table import BrokenError, Subject, Table
+from ergodiac.engine.check.table import MOST_STEPS, BrokenError, Subject, Table
 
 __all__ = ["check_game"]
 
@@ -46,7 +45,11 @@ def _describe(game: GameClass, config: JsonObject) -> tuple[Description, bytes]:
         ConfigError: If the settings are wrong.
         GameError: If the game cannot say.
     """
-    command = json.dumps({"call": "describe", "config": config}).encode()
+    try:
+        command = Describe(config=config).model_dump_json().encode()
+    except ValidationError as error:
+        message = f"the settings are not plain data: {explain(error)}"
+        raise ConfigError(message) from None
     try:
         data = GameSide(game).exchange(command)
         return Description.model_validate_json(data), data
@@ -62,18 +65,22 @@ def _describe(game: GameClass, config: JsonObject) -> tuple[Description, bytes]:
 
 def _does_not_apply(code: str, seen: set[str]) -> str | None:
     """Say why a check has nothing to test in this game, if that is normal."""
-    if code == "refuse" and "free" not in seen:
-        return "every rule lists its choices, so refuse() is never asked"
-    if code == "legal" and "listed" not in seen:
-        return "every rule is free, so the check `refuse` tests the actions"
-    if code in {"secrets", "markers"}:
-        if "draws" not in seen:
-            return "the game draws no random values, so there is nothing to change"
+    reason = None
+    if code in {"legal", "refuse"}:
+        if not seen & {"free", "listed"}:
+            reason = "nobody was asked to act"
+        elif code == "refuse" and "free" not in seen:
+            reason = "every rule lists its choices, so refuse() is never asked"
+        elif code == "legal" and "listed" not in seen:
+            reason = "every rule is free, so the check `refuse` tests the actions"
+    elif code in {"secrets", "markers"}:
         if "hidden" not in seen:
-            return "the state hides nothing, and the players were told of every changed draw"
-        if "moved" not in seen:
-            return "the hidden values do not depend on the random draws"
-    return None
+            reason = "the state hides nothing, and the players could see every change"
+        elif "moved" not in seen:
+            reason = "no change to a draw or an action changed a hidden value"
+        else:
+            reason = "every player could see, or work out, every change"
+    return reason
 
 
 type _Test = Callable[[Matches, Chooser], int]
@@ -121,10 +128,7 @@ class _Run:
                 self.not_tested[code] = normal
                 return
             self.missed = True
-            reason = "no match got far enough to test it"
-            if code in {"secrets", "markers"}:
-                reason = "every player could see every changed draw, though the state hides values"
-            self.not_tested[code] = result.trouble or reason
+            self.not_tested[code] = result.trouble or "no match got far enough to test it"
 
     def fail(self, code: str, broken: BrokenError) -> None:
         """Note a failure."""
@@ -146,33 +150,72 @@ class _Run:
             ):
                 found = Result(survey.broken.get(code), survey.counted[code], result.trouble)
                 self.shorten(code, found, lambda chooser, test=test: test(subject, chooser))
-            again.send(subject.config, subject.described, survey.played)
-            self._replayed(survey, result.trouble)
             lengths = sorted(len(table.replies) for table in survey.played)
             usual = lengths[len(lengths) // 2] if lengths else 1
-            self.check("forfeits", lambda chooser: forfeits(subject, chooser, usual))
-            self._ends(survey.played)
+            played = _mixed(survey.played, self._with_failures(usual))
+            again.send(subject.config, subject.described, played)
+            failed: list[BrokenError] = []
+            self._replayed(survey, played, result.trouble, failed)
+            self.check("forfeits", lambda chooser: forfeits(subject, chooser, usual, failed))
+            self._ends(survey.played, failed)
             # The matches so far show whether there is anything to test.
             if "free" in subject.seen:
-                self.check("refuse", lambda chooser: refuse(subject, chooser))
+                self.check("refuse", lambda chooser: refuse(subject, chooser, failed))
+                if "accepted" not in subject.seen and "refuse" not in self.findings:
+                    self.missed = True
+                    self.not_tested["refuse"] = (
+                        "an action that refuse() allows, because none was found except the "
+                        "default. Give check_game some with examples="
+                    )
             else:
                 self.note("refuse", Result())
+            if failed and "answers" not in self.findings:
+                self.fail("answers", min(failed, key=lambda broken: len(broken.steps.replies)))
+            if "cut" in subject.seen and "answers" not in self.findings:
+                self.not_tested["answers"] = (
+                    f"what follows after {MOST_STEPS} steps, except by `ends` and `forfeits`"
+                )
             if "repeatable" not in self.findings:
                 self._new_process(again)
 
-    def _replayed(self, survey: Survey, trouble: str | None) -> None:
-        """Run the checks that play the matches of the survey again."""
-        matches = cycle(survey.played)
+    def _with_failures(self, usual: int) -> list[Table]:
+        """Play some matches in which bots fail, for the checks that play a match again."""
+        played: list[Table] = []
+
+        def one(chooser: Chooser) -> int:
+            played.append(self.subject.played(chooser, min(usual, MOST_STEPS)))
+            return 1
+
+        # A match that fails is reported by the check `forfeits`.
+        _ = sweep(one, name=f"{self.seed} failures", times=(self.matches + 2) // 3)
+        return played
+
+    def _replayed(
+        self,
+        survey: Survey,
+        played: list[Table],
+        trouble: str | None,
+        failed: list[BrokenError],
+    ) -> None:
+        """Run the checks that play the same matches again.
+
+        Args:
+            survey: The matches of the survey.
+            played: Those that went well, and some in which bots failed.
+            trouble: Why a match of the survey could not be used.
+            failed: Gets the matches that fail only after a change to a draw or an action.
+        """
+        matches = cycle(played)
 
         def replay(code: str, test: _Test, *, share: int = 1) -> Result:
             """Test the matches that went well, if there are any."""
-            times = (len(survey.played) + share - 1) // share
+            times = (len(played) + share - 1) // share
             result = sweep(
                 lambda chooser: test(lambda: next(matches), chooser),
                 name=f"{self.seed} {code}",
                 times=times,
             )
-            result.trouble = result.trouble or (None if survey.played else trouble)
+            result.trouble = result.trouble or (None if played else trouble)
             return result
 
         def finish(code: str, found: Result, test: _Test) -> None:
@@ -191,11 +234,11 @@ class _Run:
 
         tally: dict[str, int] = {"secrets": 0, "markers": 0}
         rules: tuple[Rule, Rule] = ("secrets", "markers")
-        both = replay("pairs", lambda match, chooser: pairs(rules, match, chooser, tally))
+        both = replay("pairs", lambda match, chooser: pairs(rules, match, chooser, failed, tally))
         for rule in rules:
 
             def test(match: Matches, chooser: Chooser, rule: Rule = rule) -> int:
-                return pairs([rule], match, chooser)
+                return pairs([rule], match, chooser, failed)
 
             if both.broken is None:
                 self.note(rule, Result(None, tally[rule], both.trouble))
@@ -219,12 +262,11 @@ class _Run:
         elif again.missing is not None:
             self.not_tested["repeatable"] = f"the part in a new process, because {again.missing}"
 
-    def _ends(self, played: list[Table]) -> None:
+    def _ends(self, played: list[Table], failed: list[BrokenError]) -> None:
         """Count the matches that ended, and play some more to their end."""
         subject = self.subject
         ended = sum(table.position.over for table in played)
-        left = [_STEPS_FOR_ENDS]
-        failed: list[BrokenError] = []
+        left = [_STEPS_FOR_ENDS, _STEPS_FOR_ENDS]
         # Hypothesis likes to repeat a choice, and a player who always does the same may play for
         # ever. So it chooses only the seeds here.
         result = search(
@@ -236,8 +278,36 @@ class _Run:
         )
         result.counted += ended
         self.note("ends", result)
-        if failed and "answers" not in self.findings:
-            self.fail("answers", min(failed, key=lambda broken: len(broken.steps.replies)))
+
+
+def _mixed(many: list[Table], few: list[Table]) -> list[Table]:
+    """Put one of the few after every two of the many, as there may not be time for all."""
+    mixed: list[Table] = []
+    rest = iter(few)
+    for number, table in enumerate(many, 1):
+        mixed.append(table)
+        if number % 2 == 0:
+            mixed.extend(islice(rest, 1))
+    return [*mixed, *rest]
+
+
+def _actions(examples: Iterable[Mapping[str, object]]) -> tuple[JsonObject, ...]:
+    """Copy the examples as plain data.
+
+    Raises:
+        ValueError: If one is not an action.
+    """
+    actions: list[JsonObject] = []
+    for example in examples:
+        try:
+            action = plain(example, "an example")
+        except GameError as error:
+            raise ValueError(str(error)) from None
+        if not isinstance(action, dict) or not isinstance(action.get("kind"), str):
+            message = 'an example must be an action, such as {"kind": "orders", "orders": []}'
+            raise ValueError(message)
+        actions.append(action)
+    return tuple(actions)
 
 
 def _in_thread(work: Callable[[], None]) -> None:
@@ -282,6 +352,7 @@ def check_game(
     game: GameClass,
     config: Mapping[str, object] | None = None,
     *,
+    examples: Iterable[Mapping[str, object]] = (),
     matches: int = 100,
     shorten: int = 150,
     seed: int = 0,
@@ -295,6 +366,9 @@ def check_game(
     Args:
         game: The game's class. Define it at the top of a module, so that a new process can find it.
         config: The settings. Those that are left out get their defaults.
+        examples: Actions for the rules made with `allow_any`, such as
+            `{"kind": "orders", "orders": [{"side": "buy"}]}`. The checker cannot guess the names of
+            their fields. They need not be legal at every moment.
         matches: How many matches each check plays, at most.
         shorten: How many more matches a check plays after a failure, to find a shorter one. With 0,
             a broken game is tested much faster, but the steps to repeat a failure may be many.
@@ -305,7 +379,8 @@ def check_game(
 
     Raises:
         ConfigError: If the settings are wrong.
-        ValueError: If `matches` is less than 1, or `shorten` is negative.
+        ValueError: If `matches` is less than 1, `shorten` is negative, or an example is not an
+            action.
     """
     if matches < 1 or shorten < 0:
         message = "matches must be at least 1, and shorten at least 0"
@@ -315,7 +390,7 @@ def check_game(
         about, described = _describe(game, settings)
     except GameError as error:
         return _unusable(game, error)
-    subject = Subject(game, settings, about, described)
+    subject = Subject(game, settings, about, described, _actions(examples))
     run = _Run(subject, matches, shorten, seed)
     _in_thread(run.everything)
     return Report(
