@@ -51,7 +51,7 @@ class KuhnPoker(Environment[KuhnPokerConfig]):
 
     def deal(self) -> None:
         """Start a hand: one card each, and the third stays unseen."""
-        deck = list(CARDS)
+        deck: list[str] = list(CARDS)
         self.rng.stream("deck").shuffle(deck)
         self.cards, self.unseen = deck[:2], deck[2]
         self.moves: list[str] = []
