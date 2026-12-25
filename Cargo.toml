@@ -11,8 +11,12 @@ repository = "https://github.com/ergodiac/ErgodiacCore"
 publish = false
 
 [workspace.dependencies]
+hmac = "0.13"
 proptest = "1.12"
 pyo3 = { version = "0.30.1", features = ["abi3-py312"] }
+# float_roundtrip: read every number as the nearest double, so that tests can compare exactly.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = "0.11"
 
 [workspace.lints.rust]
 missing_debug_implementations = "warn"
