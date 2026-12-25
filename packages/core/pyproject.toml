@@ -5,7 +5,9 @@ description = "Environment API, message schemas and replay format for Ergodiac."
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "pydantic>=2.12",
+]
 
 [project.urls]
 Repository = "https://github.com/ergodiac/ErgodiacCore"

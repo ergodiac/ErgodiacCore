@@ -2,6 +2,8 @@
   "permissions": {
     "deny": [
       "Edit(/specs/**)",
+      "Edit(/packages/core/src/ergodiac/core/rng.py)",
+      "Edit(/packages/core/src/ergodiac/core/seeds.py)",
       "Edit(/.claude/**)",
       "Edit(/.github/workflows/**)",
       "Edit(/scripts/**)",
