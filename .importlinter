@@ -1,0 +1,29 @@
+; Who may import whom. `lint-imports` checks this file.
+[importlinter]
+root_packages =
+    ergodiac.cli
+    ergodiac.core
+    ergodiac.engine
+    ergodiac.games.kaboom
+    ergodiac.sdk
+    ergodiac.viewers
+
+[importlinter:contract:layers]
+name = A package imports only from the layers below it
+type = layers
+layers =
+    ergodiac.cli
+    ergodiac.engine | ergodiac.games.kaboom | ergodiac.viewers
+    ergodiac.core
+
+[importlinter:contract:sdk]
+name = The SDK stands alone
+type = forbidden
+source_modules =
+    ergodiac.sdk
+forbidden_modules =
+    ergodiac.cli
+    ergodiac.core
+    ergodiac.engine
+    ergodiac.games.kaboom
+    ergodiac.viewers

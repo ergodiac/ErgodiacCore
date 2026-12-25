@@ -1,0 +1,10 @@
+{
+  "extends": "../pyrightconfig.base.json",
+  "typeCheckingMode": "standard",
+  "include": [
+    "."
+  ],
+  "extraPaths": [
+    "../scripts"
+  ]
+}
