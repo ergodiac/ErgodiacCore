@@ -1,0 +1,26 @@
+# The uv workspace. This root is not a package and is never published.
+# Tool settings live in ruff.toml, pytest.ini, .importlinter and the pyrightconfig.json files,
+# because those files are protected (specs/PROTECTED) and dependencies are not.
+[project]
+name = "ergodiac-workspace"
+version = "0.0.0"
+requires-python = ">=3.12"
+dependencies = []
+
+[dependency-groups]
+dev = [
+  "basedpyright>=1.40.3",
+  "hypothesis>=6.179.0",
+  "import-linter>=2.18",
+  "pip-audit>=2.10.1",
+  "pytest>=9.2.0",
+  "ruff>=0.17.8",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["packages/*"]
+# Needs a Rust toolchain to build. scripts/check_wheels.py builds and tests it.
+exclude = ["packages/native"]

@@ -1,0 +1,35 @@
+[project]
+name = "ergodiac"
+version = "0.0.0"
+description = "Run bot competitions for student societies."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.12"
+dependencies = [
+  "ergodiac-core",
+  "ergodiac-engine",
+  "ergodiac-games-kaboom",
+  "ergodiac-sdk",
+  "ergodiac-viewers",
+]
+
+[project.scripts]
+ergodiac = "ergodiac.cli:main"
+
+[project.urls]
+Repository = "https://github.com/ergodiac/ErgodiacCore"
+
+[tool.uv.sources]
+ergodiac-core = { workspace = true }
+ergodiac-engine = { workspace = true }
+ergodiac-games-kaboom = { workspace = true }
+ergodiac-sdk = { workspace = true }
+ergodiac-viewers = { workspace = true }
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+# `ergodiac` is a namespace shared by several distributions, so it has no __init__.py.
+[tool.hatch.build.targets.wheel]
+packages = ["src/ergodiac"]

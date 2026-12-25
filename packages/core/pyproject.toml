@@ -1,0 +1,19 @@
+[project]
+name = "ergodiac-core"
+version = "0.0.0"
+description = "Environment API, message schemas and replay format for Ergodiac."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/ergodiac/ErgodiacCore"
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+# `ergodiac` is a namespace shared by several distributions, so it has no __init__.py.
+[tool.hatch.build.targets.wheel]
+packages = ["src/ergodiac"]
