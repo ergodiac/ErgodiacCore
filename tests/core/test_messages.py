@@ -217,8 +217,6 @@ def action(value: bytes) -> bytes:
         (action(b'"\\ud800"'), "bad_text", "surrogate"),
         (action(b'{"\\udfff":1}'), "bad_text", "surrogate"),
         (action(b"[" * 100 + b"]" * 100), "too_deep", "32 deep"),
-        (b"[" * MAX_REPLY_VALUES, "too_deep", "32 deep"),
-        (b'{"a":' * MAX_REPLY_VALUES, "too_deep", "32 deep"),
         (b"null", "not_a_message", "not a JSON object"),
         (b'[{"type":"ready"}]', "not_a_message", "not a JSON object"),
         (b"{}", "not_a_message", "no type"),
@@ -245,6 +243,14 @@ def test_bad_lines(line, code, reason):
     assert caught.value.code == code
     assert reason in caught.value.reason
     assert str(caught.value) == f"{code}: {caught.value.reason}"
+
+
+@pytest.mark.parametrize("start", [b"[", b'{"a":'])
+def test_deep_line_that_never_closes(start):
+    # Both codes apply. Which one Python finds first depends on its version.
+    with pytest.raises(BadMessage) as caught:
+        decode_reply(start * MAX_REPLY_VALUES)
+    assert caught.value.code in {"too_deep", "not_json"}
 
 
 def test_the_longest_line_and_the_deepest_data():
