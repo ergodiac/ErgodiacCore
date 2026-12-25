@@ -81,8 +81,6 @@ class PowerMarket(Environment[PowerMarketConfig]):
     def observe(self, seat: int) -> dict[str, object]:
         return {
             **self.state(),
-            "capacity": self.config.capacity,
-            "most_orders": self.config.most_orders,
             "highest_limit": HIGHEST_LIMIT,
         }
 

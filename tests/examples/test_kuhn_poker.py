@@ -8,8 +8,7 @@ from kuhn_poker import KuhnPoker, KuhnPokerConfig
 
 from ergodiac.core.boundary import Reply
 from ergodiac.core.env import Turn
-from ergodiac.core.local import connect
-from ergodiac.core.rng import Rng
+from ergodiac.core.local import connect, new_game
 from ergodiac.core.seeds import MasterSeed
 
 SEED = MasterSeed("5e" * 32).game_seed()
@@ -20,10 +19,8 @@ def new_host(settings: dict[str, Any]) -> Any:
     return connect(KuhnPoker, settings)
 
 
-def new_game(hands: int = 20) -> KuhnPoker:
-    game = KuhnPoker(KuhnPokerConfig(hands=hands), 2, Rng(SEED))
-    game.setup()
-    return game
+def poker(hands: int = 20) -> KuhnPoker:
+    return new_game(KuhnPoker, KuhnPokerConfig(hands=hands), players=2)
 
 
 def set_hand(game: KuhnPoker, first_card: str, second_card: str) -> int:
@@ -38,7 +35,7 @@ def play(game: KuhnPoker, *moves: str) -> None:
     for move in moves:
         (seat,) = game.to_act()
         assert move in [rule.kind for rule in game.legal(seat)]
-        game.apply(Turn(actions={seat: {"kind": move}}, faults={}, forfeits=frozenset()))
+        game.apply(Turn(actions={seat: {"kind": move}}))
 
 
 @pytest.mark.parametrize(
@@ -55,7 +52,7 @@ def play(game: KuhnPoker, *moves: str) -> None:
     ],
 )
 def test_every_way_that_a_hand_can_go(cards: str, moves: list[str], first_wins: int):
-    game = new_game()
+    game = poker()
     first = set_hand(game, *cards)
     play(game, *moves)
     assert game.hands_played == 1
@@ -64,7 +61,7 @@ def test_every_way_that_a_hand_can_go(cards: str, moves: list[str], first_wins: 
 
 
 def test_players_swap_who_goes_first_and_the_match_ends():
-    game = new_game(hands=3)
+    game = poker(hands=3)
     first = game.first
     play(game, "check", "check")
     assert list(game.to_act()) == [1 - first]
@@ -76,7 +73,7 @@ def test_players_swap_who_goes_first_and_the_match_ends():
 
 
 def test_a_hand_deals_three_different_cards():
-    game = new_game()
+    game = poker()
     for _ in range(10):
         assert sorted([*game.cards, game.unseen]) == ["J", "K", "Q"]
         play(game, "bet", "fold")
@@ -106,7 +103,7 @@ def test_a_forfeit_costs_two_chips_for_each_hand_that_is_left():
 
 
 def test_a_match_that_stops_part_way_counts_only_finished_hands():
-    game = new_game()
+    game = poker()
     assert game.outcome().scores == (0, 0)
     first = set_hand(game, "K", "Q")
     play(game, "check", "check")
@@ -117,7 +114,7 @@ def test_a_match_that_stops_part_way_counts_only_finished_hands():
 
 
 def test_a_player_never_learns_the_other_cards_from_a_request():
-    game = new_game()
+    game = poker()
     first = set_hand(game, "Q", "J")
     before = game.observe(first), game.legal(first), game.to_act()
     set_hand(game, "Q", "K")
@@ -145,7 +142,7 @@ def test_cards_after_a_fold_are_secret_unless_the_setting_shows_them(show):
 
 
 def test_a_showdown_shows_both_cards():
-    game = new_game()
+    game = poker()
     first = set_hand(game, "K", "Q")
     cards = game.cards
     play(game, "bet", "call")
