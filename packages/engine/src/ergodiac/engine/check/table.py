@@ -1,0 +1,360 @@
+"""One match of the game that is being tested, played step by step."""
+
+import hashlib
+import json
+import time
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass, field
+from typing import cast, final
+
+from ergodiac.core.boundary import (
+    ConfigError,
+    Description,
+    GameError,
+    Host,
+    Position,
+    Refuse,
+    Reply,
+    Request,
+)
+from ergodiac.core.env.choices import simplest
+from ergodiac.core.env.game import GameClass
+from ergodiac.core.legal import violation
+from ergodiac.core.local import GameSide
+from ergodiac.core.models import JsonObject
+from ergodiac.core.outcome import Outcome
+from ergodiac.core.rng import Rng
+from ergodiac.core.seeds import GameSeed
+from ergodiac.engine.check.choose import Chooser, listed_action, mutate
+from ergodiac.engine.check.report import Steps
+
+__all__ = [
+    "MOST_STEPS",
+    "STOP",
+    "BrokenError",
+    "Replay",
+    "StuckError",
+    "Subject",
+    "Table",
+    "base_action",
+    "choose_action",
+    "is_position",
+    "play",
+    "send",
+]
+
+STOP = b'{"call":"stop"}'
+"""The command for the result of the position as it stands."""
+
+MOST_STEPS = 200
+"""How much of a long match is played, except where the whole match matters."""
+
+
+class BrokenError(Exception):
+    """The game broke the rule that is being tested."""
+
+    def __init__(self, message: str, steps: Steps) -> None:
+        super().__init__(message)
+        self.message: str = message
+        self.steps: Steps = steps
+
+
+class StuckError(Exception):
+    """The checker cannot go on with a match. The game may be right."""
+
+
+@final
+@dataclass(slots=True)
+class Subject:
+    """The game that is being tested, with its settings.
+
+    Attributes:
+        game: The game's class.
+        config: The settings that the caller gave.
+        about: The game's description.
+        described: The answer to `describe`, as the game sent it.
+        seen: What the matches had in them: `free` and `listed` rules, `draws`, `hidden` values,
+            and `moved` if a change to a draw also changed a hidden value.
+        largest_bytes: The size of the largest position.
+        slowest_ms: The time of the slowest step.
+    """
+
+    game: GameClass
+    config: JsonObject
+    about: Description
+    described: bytes
+    seen: set[str] = field(default_factory=set)
+    largest_bytes: int = 0
+    slowest_ms: float = 0.0
+
+    def table(self, chooser: Chooser) -> "Table":
+        """Prepare a match with a random seed and number of players."""
+        players = self.about.min_players
+        players += chooser.place(self.about.max_players - players + 1)
+        digest = hashlib.sha256(f"ergodiac check {chooser.below(1 << 32)}".encode())
+        return Table(self, players, GameSeed(digest.hexdigest()))
+
+    def played(self, chooser: Chooser) -> "Table":
+        """Play a match of random legal actions."""
+        table = self.table(chooser)
+        for _ in play(table, chooser):
+            pass
+        return table
+
+    def again(self, steps: Steps) -> "Table":
+        """Play a match again."""
+        table = Table(self, steps.players, GameSeed(steps.seed))
+        table.start()
+        for replies in steps.replies:
+            table.step(replies)
+        return table
+
+
+def send(side: GameSide, command: bytes) -> bytes:
+    """Send a command to a game.
+
+    Raises:
+        GameError: If the game fails in any way.
+    """
+    try:
+        return side.exchange(command)
+    except GameError:
+        raise
+    except ConfigError as error:
+        message = f"the game refuses the settings that it filled in itself: {error}"
+        raise GameError(message) from error
+    except (Exception, SystemExit) as error:
+        message = f"the game failed: {type(error).__name__}: {error}"
+        raise GameError(message) from error
+
+
+def is_position(command: bytes) -> bool:
+    """Whether the answer to a command is a position."""
+    return command.startswith((b'{"call":"start"', b'{"call":"step"'))
+
+
+@final
+class Replay:
+    """Sends the commands of a match again, one by one. This is much faster than a new `Table`."""
+
+    def __init__(self, table: "Table", make_rng: Callable[[GameSeed], Rng] = Rng) -> None:
+        """Prepare to play a match again.
+
+        Args:
+            table: The match. It may still go on.
+            make_rng: How to make the source of random values.
+        """
+        self.table = table
+        self.side = GameSide(table.subject.game, make_rng=make_rng)
+        self.sent = 0
+
+    @property
+    def left(self) -> bool:
+        """Whether there are more commands."""
+        return self.sent < len(self.table.log)
+
+    def same(self) -> bool:
+        """Send the next command.
+
+        Returns:
+            Whether the answer is the same.
+
+        Raises:
+            GameError: If the game fails.
+        """
+        command, answer = self.table.log[self.sent]
+        self.sent += 1
+        return send(self.side, command) == answer
+
+    def steps(self, note: str = "") -> Steps:
+        """Say how to repeat the match so far."""
+        positions = sum(is_position(command) for command, _ in self.table.log[: self.sent])
+        whole = self.table.steps(note)
+        return Steps(whole.players, whole.seed, whole.replies[: max(positions - 1, 0)], note)
+
+
+@final
+class Table:
+    """One match, with a record of everything that the game answered."""
+
+    def __init__(
+        self,
+        subject: Subject,
+        players: int,
+        seed: GameSeed,
+        make_rng: Callable[[GameSeed], Rng] = Rng,
+    ) -> None:
+        """Prepare a match. `start` starts it.
+
+        Args:
+            subject: The game.
+            players: The number of players.
+            seed: The game's seed.
+            make_rng: How to make the source of random values.
+        """
+        self.subject = subject
+        self.players = players
+        self.seed = seed
+        self.side = GameSide(subject.game, make_rng=make_rng)
+        # Every command and its answer, also for `refuse`.
+        self.log: list[tuple[bytes, bytes]] = []
+        self.times_ms: list[float] = []
+        self.replies: list[tuple[Reply, ...]] = []
+        self.asked: tuple[Request, ...] = ()
+        self.accepted: dict[str, JsonObject] = {}
+        self.positions: list[Position] = []
+        self._last = subject.described
+        self._took_ms = 0.0
+        # A description takes longer than many steps, so the first one serves for every match.
+        self._host = Host(self._exchange, subject.config)
+
+    def _exchange(self, command: bytes) -> bytes:
+        if command.startswith(b'{"call":"describe"'):
+            return self.subject.described
+        began = time.perf_counter()
+        self._last = send(self.side, command)
+        self._took_ms = (time.perf_counter() - began) * 1000
+        self.log.append((command, self._last))
+        return self._last
+
+    @property
+    def position(self) -> Position:
+        """The position now."""
+        return self.positions[-1]
+
+    def _note(self, position: Position) -> None:
+        self.times_ms.append(self._took_ms)
+        self.positions.append(position)
+        subject = self.subject
+        subject.largest_bytes = max(subject.largest_bytes, len(self._last))
+        if position.draws:
+            subject.seen.add("draws")
+        if b'"$hidden"' in self._last:
+            subject.seen.add("hidden")
+
+    def start(self) -> None:
+        """Start the match."""
+        self._note(self._host.start(self.players, self.seed))
+
+    def step(self, replies: Sequence[Reply]) -> None:
+        """Play one step."""
+        self.replies.append(tuple(replies))
+        self.asked = self.position.requests
+        try:
+            self._note(self._host.step(replies))
+        except ValueError as error:
+            message = f"refuse first allowed an action and then did not: {error}"
+            raise GameError(message) from error
+
+    def refusal(self, seat: int, action: JsonObject) -> str | None:
+        """Ask why an action is illegal, or get None if it is legal.
+
+        It does what `Host.problem` does. But a failure in `refuse` does not end the match here, so
+        the other checks can go on, and the reason is the one that the game gave.
+        """
+        legal = next(r.legal for r in self.position.requests if r.seat == seat)
+        if (found := violation(action, legal)) is not None:
+            return found.reason
+        if not any(rule.free and rule.kind == action["kind"] for rule in legal):
+            return None
+        command = Refuse(seat=seat, action=action).model_dump_json().encode()
+        reason = cast("dict[str, object]", json.loads(self._exchange(command)))["reason"]
+        if not isinstance(reason, str | None):
+            message = f"refuse gave a reason that is not text but {type(reason).__name__}"
+            raise GameError(message)
+        return reason
+
+    def score(self) -> None:
+        """Ask for the result of the position as it stands, without ending the match.
+
+        Raises:
+            GameError: If the result is wrong.
+        """
+        try:
+            outcome = Outcome.model_validate_json(self._exchange(STOP))
+        except ValueError as error:
+            raise GameError(str(error)) from error
+        out = {reply.seat for replies in self.replies for reply in replies if reply.forfeit}
+        if len(outcome.scores) != self.players or not out <= set(outcome.forfeits):
+            message = "the result does not fit the players"
+            raise GameError(message)
+
+    def stop(self) -> None:
+        """Stop the match as the runner does."""
+        _ = self._host.stop()
+
+    def steps(self, note: str = "") -> Steps:
+        """Say how to repeat the match so far."""
+        return Steps(self.players, self.seed.hex, tuple(self.replies), note)
+
+    def sent_free(self) -> bool:
+        """Whether the last step had an action that only a free rule allowed."""
+        rules = {request.seat: request.legal for request in self.asked}
+        return any(
+            rule.free and reply.action is not None and rule.kind == reply.action["kind"]
+            for reply in self.replies[-1]
+            for rule in rules.get(reply.seat, ())
+        )
+
+
+def base_action(table: Table, request: Request, kind: str) -> JsonObject:
+    """Find an action of a free kind to start from: one that worked, or the default."""
+    if kind in table.accepted:
+        return table.accepted[kind]
+    if request.default is not None and request.default["kind"] == kind:
+        return request.default
+    return {"kind": kind}
+
+
+def choose_action(table: Table, request: Request, chooser: Chooser) -> JsonObject:
+    """Choose a legal action.
+
+    Args:
+        table: The match.
+        request: Who must act, and what they may do.
+        chooser: Makes the choices.
+
+    Returns:
+        The action.
+
+    Raises:
+        StuckError: If every rule is free, and no legal action was found.
+    """
+    rule = chooser.one(request.legal)
+    if not rule.free:
+        table.subject.seen.add("listed")
+        return listed_action(rule, chooser)
+    table.subject.seen.add("free")
+    base = base_action(table, request, rule.kind)
+    tries = [mutate(base, request.observation, chooser) for _ in range(1 + chooser.below(3))]
+    for action in (*tries, base):
+        try:
+            if table.refusal(request.seat, action) is None:
+                table.accepted[rule.kind] = action
+                return action
+        except GameError:
+            continue  # The check `refuse` reports this.
+    safe = request.default or simplest(request.legal)
+    if safe is None:
+        message = "no legal action was found, because every rule is free and there is no default"
+        raise StuckError(message)
+    return safe
+
+
+def play(table: Table, chooser: Chooser, most: int = MOST_STEPS) -> Iterator[Position]:
+    """Play a match of random legal actions.
+
+    Args:
+        table: The match, which has not started.
+        chooser: Makes the choices.
+        most: When to stop.
+
+    Yields:
+        Each position, from the first.
+    """
+    table.start()
+    yield table.position
+    while not table.position.over and len(table.replies) < most:
+        requests = table.position.requests
+        table.step([Reply(seat=r.seat, action=choose_action(table, r, chooser)) for r in requests])
+        yield table.position
