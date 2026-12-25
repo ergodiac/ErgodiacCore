@@ -26,8 +26,8 @@ EXAMPLES: dict[GameClass, dict[str, object]] = {
 }
 RIGHT: dict[GameClass, dict[str, object]] = {**{game: {} for game in CORRECT}, **EXAMPLES}
 WRONG = [(code, game) for code, games in BROKEN.items() for game in games]
-# A slow game, or one that never ends, takes long, and any match shows its mistake. What only the last
-# state shows is rare.
+# A slow game, or one that never ends, takes long, and any match shows its mistake. A mistake that
+# only the last state shows is rare.
 MATCHES = {"speed": 3, "ends": 8, "markers": 30}
 
 

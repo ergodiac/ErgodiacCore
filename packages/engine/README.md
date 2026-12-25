@@ -2,7 +2,8 @@
 
 The match loop, the Python bot supervisor, tournaments, ratings and the local runner.
 
-**Status:** empty. Pre-alpha, and nothing is published yet.
+**Status:** the game checker, `ergodiac.engine.check`, works. The rest is empty. Pre-alpha, and nothing
+is published yet.
 
 **Does not belong here:** Rules of a particular game, or a hard dependency on `ergodiac-native`.
 
