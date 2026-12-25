@@ -26,6 +26,9 @@ sh scripts/check.sh python   # format, lint, types, imports and tests
 need two more tools, which `sh scripts/install_tools.sh` downloads into `.tools/` on Linux. On
 Windows, run the scripts in Git Bash.
 
+CI tests pull requests on Linux and Windows. It tests macOS after the merge, because GitHub's macOS
+runners are often unavailable.
+
 ## Make a change
 
 1. Create a branch from `main`, named like `feat/short-name`.
