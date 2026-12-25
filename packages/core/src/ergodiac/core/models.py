@@ -40,25 +40,27 @@ def check_json[T: JsonValue | tuple[JsonValue, ...]](data: T, *, plain: bool = F
     """
     # A list of what is left to visit, so that deep data cannot exhaust the stack.
     left: list[JsonValue] = list(data) if isinstance(data, tuple) else [data]
-    while left:
-        value = left.pop()
-        if isinstance(value, str):
-            _check_text(value)
-        elif isinstance(value, float) and not math.isfinite(value):
-            message = "NaN and infinity are not JSON numbers"
-            raise ValueError(message)
-        elif isinstance(value, int) and abs(value) > _MAX_INTEGER:
-            message = "integers must be within 2**53 - 1"
-            raise ValueError(message)
-        elif isinstance(value, list):
-            left.extend(value)
-        elif isinstance(value, dict):
+    for value in left:  # It grows on the way.
+        if isinstance(value, dict):
             for key in value:
-                _check_text(key)
+                if not key.isascii():
+                    _check_text(key)
                 if plain and key.startswith("$"):
                     message = "keys that start with $ are reserved"
                     raise ValueError(message)
             left.extend(value.values())
+        elif isinstance(value, list):
+            left.extend(value)
+        elif isinstance(value, str):
+            if not value.isascii():
+                _check_text(value)
+        elif isinstance(value, float):
+            if not math.isfinite(value):
+                message = "NaN and infinity are not JSON numbers"
+                raise ValueError(message)
+        elif isinstance(value, int) and abs(value) > _MAX_INTEGER:
+            message = "integers must be within 2**53 - 1"
+            raise ValueError(message)
     return data
 
 

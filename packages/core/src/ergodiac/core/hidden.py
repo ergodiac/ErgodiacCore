@@ -14,12 +14,15 @@ from pydantic import JsonValue
 
 from ergodiac.core.models import Seat, check_json
 
-__all__ = ["MAX_DEPTH", "JsonObject", "check", "hidden", "mask", "reveal"]
+__all__ = ["MAX_DEPTH", "JsonObject", "check", "check_markers", "hidden", "mask", "reveal"]
 
 type JsonObject = dict[str, JsonValue]
 
 MAX_DEPTH = 64
 """How many lists and objects may be inside each other, counting both objects of a marker."""
+
+
+_LEAVES = frozenset({str, int, float, bool, type(None)})
 
 
 def _is_seat(value: object) -> bool:
@@ -71,7 +74,12 @@ def _unwrap(
         raise ValueError(message)
     if isinstance(value, list):
         items = cast("list[object]", value)
-        return [_unwrap(item, sees, redacted=redacted, depth=depth + 1) for item in items]
+        return [
+            cast("JsonValue", item)
+            if type(item) in _LEAVES  # Most values are, and a call for each takes longer.
+            else _unwrap(item, sees, redacted=redacted, depth=depth + 1)
+            for item in items
+        ]
 
     fields = cast("dict[object, object]", value)
     if fields.keys() == {"$hidden"}:
@@ -92,7 +100,11 @@ def _unwrap(
         if key.startswith("$"):
             message = "a key that starts with $ is reserved for markers"
             raise ValueError(message)
-        copy[key] = _unwrap(item, sees, redacted=redacted, depth=depth + 1)
+        copy[key] = (
+            cast("JsonValue", item)
+            if type(item) in _LEAVES
+            else _unwrap(item, sees, redacted=redacted, depth=depth + 1)
+        )
     return copy
 
 
@@ -163,6 +175,21 @@ def check(value: JsonValue, players: int) -> None:
         ValueError: If the data is malformed, names a seat that is not in the match, is already
             redacted, or holds a number or text that other languages cannot read.
     """
+    check_markers(value, players)
+    _ = check_json(value)
+
+
+def check_markers(value: JsonValue, players: int) -> None:
+    """Check only the markers and the depth, of data that has already passed `check_json`.
+
+    Args:
+        value: The data.
+        players: The number of players.
+
+    Raises:
+        ValueError: If the data is malformed, names a seat that is not in the match, or is already
+            redacted.
+    """
 
     def in_match(seats: list[Seat]) -> bool:
         if seats and seats[-1] >= players:
@@ -171,4 +198,3 @@ def check(value: JsonValue, players: int) -> None:
         return True
 
     _ = _unwrap(value, in_match, redacted=False)
-    _ = check_json(value)

@@ -14,6 +14,7 @@ from hypothesis import strategies as st
 from take_stones import TakeStones
 
 from ergodiac.core.boundary import ConfigError, GameError, Host, Reply
+from ergodiac.core.hidden import check, hidden
 from ergodiac.core.legal import Violation
 from ergodiac.core.local import GameSide, connect
 from ergodiac.core.outcome import Outcome
@@ -186,6 +187,32 @@ def test_whatever_a_game_sends_only_a_game_error_comes_out(where, value, raw):
     assert [request.seat for request in position.requests] == [0] or where in {"requests", "seat"}
     # What got through can be sent on.
     assert json.loads(position.model_dump_json())["over"] is False
+
+
+UNREADABLE = [float("nan"), float("inf"), 2**53, -(2**53), "\ud800", {"\ud800": 1}]
+
+
+@pytest.mark.parametrize("bad", UNREADABLE)
+@pytest.mark.parametrize("inside", [lambda x: x, lambda x: [[x]], lambda x: hidden({"y": x}, [0])])
+@pytest.mark.parametrize("place", ["state", "payload"])
+def test_no_number_or_text_that_others_cannot_read_gets_through(bad, inside, place):
+    data = {"x": inside(bad)}
+    answer = {**POSITION, "state": data} if place == "state" else happened(payload=data)
+    with pytest.raises(GameError, match=r"NaN|2\*\*53|Invalid JSON"):
+        _ = play(answer).start(2, SEED)
+
+
+@given(value=JSON, bad=st.sampled_from([0, *UNREADABLE]))
+def test_what_gets_through_passes_the_full_check(value, bad):
+    """The host leaves the numbers and the text to the type, so the type must miss nothing."""
+    data = {"x": value, "y": hidden([bad], [1])}
+    try:
+        host = play({**happened(payload=data), "state": data})
+        position = host.start(2, SEED)
+    except GameError:
+        return
+    check(position.state, 2)
+    check(position.events[0].payload, 2)
 
 
 @pytest.mark.parametrize(
