@@ -12,7 +12,7 @@ from typing import Annotated, Literal, Self, cast, final
 
 from pydantic import BaseModel, Field, JsonValue, TypeAdapter, ValidationError, model_validator
 
-from ergodiac.core.hidden import check
+from ergodiac.core.hidden import check_markers
 from ergodiac.core.legal import LegalActions, Number, Option, Violation, violation
 from ergodiac.core.models import InputModel, JsonObject, PlainObject, Seat, check_json
 from ergodiac.core.outcome import Outcome
@@ -325,31 +325,45 @@ def _copy(value: object, depth: int, *, markers: bool) -> JsonValue:
         or (type(value) is int and -_MAX_INTEGER <= value <= _MAX_INTEGER)
     ):
         return value
-    if isinstance(value, BaseModel):
-        value = value.model_dump(mode="json")
-    if not isinstance(value, list | tuple | Mapping):
-        return _copy_scalar(value)
+    if type(value) is dict:
+        return _copy_object(cast("dict[object, object]", value), depth, markers=markers)
+    if type(value) is not list:
+        if isinstance(value, BaseModel):
+            value = value.model_dump(mode="json")
+        if isinstance(value, Mapping):
+            return _copy_object(cast("Mapping[object, object]", value), depth, markers=markers)
+        if not isinstance(value, list | tuple):
+            return _copy_scalar(value)
+    _check_depth(depth)
+    items: list[JsonValue] = []
+    try:
+        for item in cast("list[object] | tuple[object, ...]", value):
+            items.append(_copy(item, depth + 1, markers=markers))  # noqa: PERF401  # reason: the length says where it failed
+    except _NotPlainError as error:
+        error.place = f"[{len(items)}]{error.place}"
+        raise
+    return items
+
+
+def _copy_object(
+    value: Mapping[object, object], depth: int, *, markers: bool
+) -> dict[str, JsonValue]:
+    _check_depth(depth)
+    copy: dict[str, JsonValue] = {}
+    for key, item in value.items():
+        name = _copy_key(key, markers=markers)
+        try:
+            copy[name] = _copy(item, depth + 1, markers=markers)
+        except _NotPlainError as error:
+            error.place = f".{name}{error.place}"
+            raise
+    return copy
+
+
+def _check_depth(depth: int) -> None:
     if depth > _MAX_DEPTH:
         message = f"is nested more than {_MAX_DEPTH} deep"
         raise _NotPlainError(message)
-    place = ""
-    try:
-        if isinstance(value, Mapping):
-            copy: dict[str, JsonValue] = {}
-            for key, item in cast("Mapping[object, object]", value).items():
-                place = ""
-                name = _copy_key(key, markers=markers)
-                place = f".{name}"
-                copy[name] = _copy(item, depth + 1, markers=markers)
-            return copy
-        items: list[JsonValue] = []
-        for item in cast("list[object] | tuple[object, ...]", value):
-            place = f"[{len(items)}]"
-            items.append(_copy(item, depth + 1, markers=markers))
-    except _NotPlainError as error:
-        error.place = place + error.place
-        raise
-    return items
 
 
 def plain(value: object, name: str, *, markers: bool = False) -> JsonValue:
@@ -473,11 +487,9 @@ class Host:
         if seat not in self._pending:
             message = f"player {seat} has no request now"
             raise ValueError(message)
-        legal = self._pending[seat].legal
-        if (found := violation(action, legal)) is not None:
+        found = violation(action, self._pending[seat].legal)
+        if found is not None or not self._is_free(seat, action):
             return found
-        if not any(rule.free and rule.kind == action["kind"] for rule in legal):
-            return None
         try:
             command = Refuse(seat=seat, action=cast("JsonObject", _copy(action, 1, markers=False)))
         except _NotPlainError as error:
@@ -537,11 +549,19 @@ class Host:
         self._check_outcome(outcome)
         return outcome
 
+    def _is_free(self, seat: int, action: JsonObject) -> bool:
+        """Say whether only the game can check this action, which one of its rules allows."""
+        rules = self._pending[seat].legal
+        return any(rule.free and rule.kind == action["kind"] for rule in rules)
+
     def _wrong(self, seat: int, action: JsonObject) -> Violation | None:
-        # The game is not asked again about an action that it has just accepted.
         request = self._pending[seat]
+        found = violation(action, request.legal)
+        if found is not None or not self._is_free(seat, action):
+            return found
+        # The game is not asked again about an action that it has just accepted.
         if json.dumps(action) in (self._accepted.get(seat), json.dumps(request.default)):
-            return violation(action, request.legal)
+            return None
         return self.problem(seat, action)
 
     def _check_running(self) -> None:
@@ -601,9 +621,10 @@ class Host:
                 message = f"a random draw is wrong: {error}"
                 raise GameError(message) from None
         try:
-            check(position.state, self._players)
+            # Their type, `JsonObject`, has already checked the numbers and the text.
+            check_markers(position.state, self._players)
             for event in position.events:
-                check(event.payload, self._players)
+                check_markers(event.payload, self._players)
         except ValueError as error:
             message = f"a hidden value is marked wrongly: {error}"
             raise GameError(message) from None
