@@ -29,6 +29,7 @@ __all__ = [
     "MAX_FILE",
     "MAX_LINE",
     "MAX_STEPS",
+    "MAX_STEP_VALUES",
     "MAX_TOTAL_VALUES",
     "MAX_VALUES",
     "ReplayWriter",
@@ -51,6 +52,9 @@ MAX_VALUES: Final = 200_000
 
 MAX_TOTAL_VALUES: Final = 10_000_000
 """The same for a whole file, so that many lines cannot add up to too much memory."""
+
+MAX_STEP_VALUES: Final = MAX_TOTAL_VALUES - 2 * MAX_VALUES
+"""The number at which a writer refuses steps, which leaves room for the ending."""
 
 # How far the compressed bytes read may be ahead of the lines that came out, besides one line.
 _AHEAD = 1 << 20
@@ -274,7 +278,7 @@ class ReplayWriter:
     @property
     def values_left(self) -> int:
         """How many `,`, `[` and `{` bytes the steps may still use."""
-        return MAX_TOTAL_VALUES - 2 * MAX_VALUES - self._values
+        return MAX_STEP_VALUES - self._values
 
     def write(self, step: Step) -> None:
         """Add a step.
