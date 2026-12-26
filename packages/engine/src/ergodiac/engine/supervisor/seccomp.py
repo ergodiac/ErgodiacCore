@@ -1,8 +1,8 @@
 """The system calls that a fenced bot may not use, as a filter for the Linux kernel.
 
 The fence already hides the files, the processes and the network. The filter is for what is left:
-calls that could undo the bot's own core, leave a message for a later bot, or reach the parts of the
-kernel in which most escapes were found.
+calls that could undo the bot's own core, hold up another bot, leave a message for a later one, or
+reach the parts of the kernel in which most escapes were found.
 """
 
 import platform
@@ -54,16 +54,22 @@ CALLS: Final[dict[str, tuple[int, int]]] = {
     "sched_setparam": (142, 118),
     "setpriority": (141, 140),
     "ioprio_set": (251, 30),
+    # A bot belongs to the user who owns the files that all bots share, such as those of Python. It
+    # could watch who reads them, or make the next reader wait for the disk.
+    "inotify_add_watch": (254, 27),
+    "fanotify_init": (300, 262),
+    "fadvise64": (221, 223),
     # These depend on their arguments, or are answered in another way.
     "clone": (56, 220),
     "clone3": (435, 435),
+    "fcntl": (72, 25),
     "ioctl": (16, 29),
     "socket": (41, 198),
     "socketpair": (53, 199),
 }
 """The number of each call on x86-64 and on ARM."""
 
-_SPECIAL = {"clone", "clone3", "ioctl", "socket", "socketpair"}
+_SPECIAL = {"clone", "clone3", "fcntl", "ioctl", "socket", "socketpair"}
 
 # Instructions of the filter's small language.
 _LOAD, _EQUAL, _AT_LEAST, _ANY_BIT, _RETURN = 0x20, 0x15, 0x35, 0x45, 0x06
@@ -78,6 +84,10 @@ _UNKNOWN = 0x00050000 | 38  # "Function not implemented". The C library then use
 _NAMESPACES = 0x7E020000  # The flags of `clone` that make a new view of the system.
 _UNIX = 1
 _TERMINAL = (0x5412, 0x541C)  # Typing into a terminal, and the console's functions.
+# What a program needs of `fcntl`: copies of open files, their flags, and locks. Among the rest are
+# leases, with which a bot could make everybody else wait up to 45 s for a file that it may only
+# read, and hints, which stay with the file for a later bot to read.
+_FILE_COMMANDS = (0, 1, 2, 3, 4, 5, 6, 7, 36, 37, 38, 1030)
 
 type _Step = tuple[int, int, int, int]
 
@@ -126,6 +136,16 @@ def make_filter(machine: str | None = None) -> bytes:
             (_LOAD, 0, 0, _SECOND),
             (_EQUAL, 1, 0, _TERMINAL[0]),
             (_EQUAL, 0, 1, _TERMINAL[1]),
+            refuse,
+            allow,
+        ),
+        *_call(
+            number["fcntl"],
+            (_LOAD, 0, 0, _SECOND),
+            *(
+                (_EQUAL, len(_FILE_COMMANDS) - place, 0, command)
+                for place, command in enumerate(_FILE_COMMANDS)
+            ),
             refuse,
             allow,
         ),

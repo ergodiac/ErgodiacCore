@@ -26,6 +26,7 @@ _HARMLESS = {
     "keyctl": (0, -3, 1),
     "unshare": (0x10000000,),
     "io_uring_setup": (1, 0),
+    "fcntl": (0, 1025),  # Whether somebody has a lease on the input.
 }
 
 

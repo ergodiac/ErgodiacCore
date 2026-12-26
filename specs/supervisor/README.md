@@ -149,6 +149,13 @@ system. The replay's header records it.
   folder. The list is a setting.
 - The fence does not stop two bots that work together from signalling each other, such as by a lock on a file
   that both can read, or by how busy they keep the computer.
+- A bot belongs to the user who owns the files that it is shown, and may share them with other bots. So the
+  fence must refuse calls that act on a file which is open only for reading: of `fcntl`, everything
+  but copying open files, their flags and locks (a lease makes all others wait for the file, and a hint stays
+  for a later bot to read), and also `inotify`, `fanotify` and `posix_fadvise`.
+- These remain, and are accepted: locks, which hold up only programs that ask for the same lock; seeing or
+  changing which parts of a file are in the computer's memory (`madvise`, `mincore`), which costs others at
+  most the time to read them again; and writing out what waits for the disk (`sync`).
 - Two threads of one processor core count as one core. If matches run side by side, the organiser must
   give each of them other cores.
 - If something around the bot fails, such as the fence, the fact is `not_started`, and the bot is not the
