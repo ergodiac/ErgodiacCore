@@ -1,7 +1,7 @@
-"""Participant SDK: the Bot class and what a bot needs to run."""
+"""Write a bot for an Ergodiac competition: a class with a method `act`, and a call of `run`."""
 
-from importlib.metadata import version
+from ergodiac.sdk.bot import Bot, Request
+from ergodiac.sdk.loop import run
+from ergodiac.sdk.version import __version__
 
-__all__ = ["__version__"]
-
-__version__ = version("ergodiac-sdk")
+__all__ = ["Bot", "Request", "__version__", "run"]
