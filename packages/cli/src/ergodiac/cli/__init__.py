@@ -1,14 +1,16 @@
 """The ergodiac command."""
 
 import argparse
+import errno
 import io
+import os
 import sys
 from collections.abc import Sequence
 from importlib import import_module
 from importlib.metadata import version
 from typing import Protocol, cast
 
-from ergodiac.cli.problem import Problem
+from ergodiac.cli.problem import Problem, Stopped
 
 __all__ = ["__version__", "main"]
 
@@ -25,6 +27,9 @@ _COMMANDS = {
 }
 
 _INTERRUPTED = 130
+# What the system says if nobody reads the output any more, as with `| head`, or if the terminal
+# was closed.
+_NO_READER = {errno.EPIPE, errno.EINVAL if sys.platform == "win32" else errno.EIO}
 
 
 class Command(Protocol):
@@ -59,6 +64,27 @@ def main(argv: Sequence[str] | None = None) -> int:
         The exit status for the process.
     """
     arguments = sys.argv[1:] if argv is None else list(argv)
+    try:
+        try:
+            return _run(arguments)
+        finally:  # Python would do it later, when an error can no longer be handled.
+            _ = cast("object", sys.stdout.flush())
+    except Stopped as stopped:
+        return stopped.status
+    except KeyboardInterrupt:
+        return _INTERRUPTED
+    except OSError as error:
+        file = cast("object", error.filename)
+        if file is None and error.errno in _NO_READER:
+            # Python writes what is left when it stops, which would fail again.
+            _ = os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+            return 0
+        what = "" if file is None else f"{file}: "
+        print(f"ergodiac: {what}{error.strerror or error}", file=sys.stderr)
+        return 2
+
+
+def _run(arguments: list[str]) -> int:
     for stream in (sys.stdout, sys.stderr):
         # An old Windows terminal cannot show every character. That must not stop the command.
         if isinstance(stream, io.TextIOWrapper):
@@ -88,5 +114,3 @@ def main(argv: Sequence[str] | None = None) -> int:
     except Problem as problem:
         print(f"ergodiac {chosen}: {problem}", file=sys.stderr)
         return 2
-    except KeyboardInterrupt:
-        return _INTERRUPTED

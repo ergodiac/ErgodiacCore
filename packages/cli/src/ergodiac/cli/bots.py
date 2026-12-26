@@ -54,7 +54,9 @@ def check_name(name: str) -> None:
         Problem: If it would not work everywhere.
     """
     small = name.lower()
-    if not _NAME.fullmatch(name):
+    if name in {"", ".", ".."}:
+        problem = "give the name of a new folder, such as mybot"
+    elif not _NAME.fullmatch(name):
         problem = "use up to 50 letters, digits, _ and -, and start with a letter"
     elif small in {module.lower() for module in _MODULES}:
         problem = "it is the name of a Python module, which the bot could then not use"

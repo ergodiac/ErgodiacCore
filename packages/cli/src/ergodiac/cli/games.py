@@ -39,7 +39,11 @@ def run(options: argparse.Namespace) -> int:
 def _rules(game: GameClass) -> str:
     """Return the text in which the author explains the game."""
     module = sys.modules.get(game.__module__)
-    return printable(inspect.getdoc(module) or inspect.getdoc(game) or "It has no explanation.")
+    # `inspect.getdoc` would find the text of the library for a game that has none.
+    for text in (None if module is None else module.__doc__, game.__doc__):
+        if text is not None and text.strip():
+            return printable(inspect.cleandoc(text), whole=True)
+    return "It has no explanation."
 
 
 def _players(about: Description) -> str:
@@ -80,7 +84,7 @@ def _explain(name: str) -> int:
         fields = cast("dict[str, JsonObject]", about.config_schema.get("properties", {}))
         for setting, value in about.config.items():
             text = fields.get(setting, {}).get("description", "")
-            print(printable(f"  {setting} = {json.dumps(value)}  {text}".rstrip()))
+            print(printable(f"  {setting} = {json.dumps(value)}  {text}".rstrip(), whole=True))
     if not about.higher_score_wins:
         print("\nThe lowest score wins.")
     if position.requests:
@@ -105,4 +109,4 @@ def _explain(name: str) -> int:
 
 
 def _json(value: object) -> str:
-    return printable(json.dumps(value, ensure_ascii=False))
+    return printable(json.dumps(value, ensure_ascii=False), whole=True)
