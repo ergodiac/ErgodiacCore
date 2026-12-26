@@ -13,7 +13,15 @@ from typing import Annotated, Literal, Self, cast, final
 from pydantic import BaseModel, Field, JsonValue, TypeAdapter, ValidationError, model_validator
 
 from ergodiac.core.hidden import check_markers
-from ergodiac.core.legal import LegalActions, Number, Option, Violation, violation
+from ergodiac.core.legal import (
+    LegalActions,
+    ListOf,
+    Number,
+    Option,
+    Rule,
+    Violation,
+    violation,
+)
 from ergodiac.core.models import InputModel, JsonObject, PlainObject, Seat, check_json
 from ergodiac.core.outcome import Outcome
 from ergodiac.core.replay import DrawRecord
@@ -414,6 +422,22 @@ def _printable(text: str) -> str:
     return shown
 
 
+def _check_rule(rule: Rule) -> None:
+    """Check the values that a rule sends to a player.
+
+    Raises:
+        ValueError: If another language cannot read one, or it holds a marker.
+    """
+    if isinstance(rule, ListOf):
+        for field in rule.each.values():
+            _check_rule(field)
+    elif isinstance(rule, Number):
+        _ = check_json((rule.min, rule.max, rule.step))
+    else:
+        # A marker here would be sent to the player as it is.
+        _ = check_json(rule.options if isinstance(rule, Option) else rule.items, plain=True)
+
+
 def _require(condition: bool, message: str) -> None:  # noqa: FBT001  # reason: it reads like an assertion
     if not condition:
         raise GameError(message)
@@ -656,12 +680,7 @@ class Host:
         try:
             for rule in request.legal:
                 for field in rule.fields.values():
-                    if isinstance(field, Number):
-                        _ = check_json((field.min, field.max, field.step))
-                    else:
-                        # A marker here would be sent to the player as it is.
-                        choices = field.options if isinstance(field, Option) else field.items
-                        _ = check_json(choices, plain=True)
+                    _check_rule(field)
         except ValueError as error:
             message = f"player {request.seat}'s legal actions are wrong: {error}"
             raise GameError(message) from None

@@ -129,13 +129,49 @@ the action must match one of them. Each field has one of these rules:
 
 | Rule | The value is |
 |---|---|
-| `{"min": 0, "max": 9}` | An integer in the range. With `step`, it is `min` plus a multiple of `step`. With `"integer": false`, it is any number in the range. |
+| `{"min": 0, "max": 9}` | An integer in the range. With `step`, it is `min` plus a multiple of `step`. |
+| `{"min": 0, "max": 1.5, "integer": false}` | Any number in the range. With `"places": 2`, it has at most [2 decimals](#decimals). |
 | `{"options": [...]}` | One of the listed values, which can be any JSON. |
 | `{"items": [...], "max_items": 3}` | A list of listed values, with `min_items` (0 if absent) to `max_items` items. An item appears once at most, unless `"repeats": true`. |
+| `{"max_items": 5, "each": {...}}` | A [list of objects](#lists-of-objects), with `min_items` (0 if absent) to `max_items` of them. |
+
+A part that is left out has its usual value: `step` is 1, `integer` is true, `min_items` is 0, and
+`repeats` and `free` are false. The engine may also write these.
 
 An entry with `"free": true` allows any fields. The game documents what it accepts.
 
 An integer must be written as one: `5`, not `5.0`.
+
+#### Decimals
+
+With `places`, the value is a number in the range with at most that many digits after the decimal point.
+`41`, `41.2` and `41.25` have at most 2 decimals, and `41.255` has more.
+
+- The engine reads the number as a double, like most languages. The value is legal if it is the double
+  nearest to a decimal number with at most `places` decimals. So `0.07` and `41.1` are legal, although no
+  double is exactly equal to them. `0.1 + 0.2` is not `0.3` in most languages, and is not legal: round it
+  first.
+- A safe way to make a value is to choose a whole number of the smallest unit, such as cents, and to
+  divide it by 10 to the power of `places` as the last step.
+- `places` is from 1 to 15, and comes only with `"integer": false`. `min` and `max` are themselves legal
+  values. In units of the last decimal, both are within 2^53 - 1 of zero.
+
+#### Lists of objects
+
+`each` has a rule for each field of an object. The value is a list, and every item in it must be an
+object with exactly those fields, in any order. Equal items are allowed. An item can hold numbers and
+listed values, but no list with rules of its own: `each` never holds `items` or another `each`.
+
+```json
+{"type":"act","id":4,"step":3,"phase":"trade","observation":{"price":40.5},"legal":[{"kind":"trade","fields":{"orders":{"max_items":5,"each":{"side":{"options":["buy","sell"]},"quantity":{"min":1,"max":10},"limit":{"min":-10000,"max":10000,"integer":false,"places":2}}}}}],"default":{"kind":"trade","orders":[]},"time_ms":200,"bank_ms":2000}
+```
+
+```json
+{"type":"action","id":4,"action":{"kind":"trade","orders":[{"side":"buy","quantity":3,"limit":41.25}]}}
+```
+
+The reason for a refusal names the item, counted from 1: `orders item 1: limit has more than 2 decimals`.
+A list must also fit in one [line](#lines), whatever `max_items` says.
 
 A bot must ignore an entry that it does not understand, such as one with an unknown kind of rule,
 and choose another. A new kind of rule is announced by a new `protocol` number.

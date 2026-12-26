@@ -4,18 +4,35 @@ Each function builds a type from `ergodiac.core.legal`. They take ordinary lists
 that read well in a game's code.
 """
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import cast
 
 from pydantic import JsonValue
 
 from ergodiac.core.boundary import plain
-from ergodiac.core.legal import Items, LegalAction, Number, Option
+from ergodiac.core.legal import Items, LegalAction, ListOf, Number, Option, Rule
 
-__all__ = ["allow", "allow_any", "integer", "number", "one_of", "simplest", "some_of"]
+__all__ = [
+    "allow",
+    "allow_any",
+    "decimal",
+    "integer",
+    "list_of",
+    "number",
+    "one_of",
+    "simplest",
+    "some_of",
+]
 
 
-def allow(kind: str, **fields: Number | Option | Items) -> LegalAction:
+def _check_rules(fields: Mapping[str, object]) -> None:
+    for name, rule in fields.items():
+        if not isinstance(rule, Number | Option | Items | ListOf):
+            message = f"{name} needs a rule, such as integer(0, 5) or one_of([1, 2]), not a value"
+            raise TypeError(message)
+
+
+def allow(kind: str, **fields: Rule) -> LegalAction:
     """Allow one kind of action.
 
     Example:
@@ -31,18 +48,15 @@ def allow(kind: str, **fields: Number | Option | Items) -> LegalAction:
     Raises:
         TypeError: If a field has a value and not a rule.
     """
-    for name, rule in cast("dict[str, object]", fields).items():
-        if not isinstance(rule, Number | Option | Items):
-            message = f"{name} needs a rule, such as integer(0, 5) or one_of([1, 2]), not a value"
-            raise TypeError(message)
+    _check_rules(fields)
     return LegalAction(kind=kind, fields=fields)
 
 
 def allow_any(kind: str) -> LegalAction:
     """Allow one kind of action with any fields.
 
-    Use it only when the choices cannot be listed, such as a list of orders. The game must then
-    define `Environment.refuse`, which is asked about each such action before it is applied.
+    Use it only when the other rules cannot say what is allowed. The game must then define
+    `Environment.refuse`, which is asked about each such action before it is applied.
 
     Args:
         kind: The name of the action.
@@ -70,6 +84,8 @@ def integer(low: int, high: int, *, step: int = 1) -> Number:
 def number(low: float, high: float) -> Number:
     """Let a field hold any number, with or without a decimal part.
 
+    For a price, `decimal` is a better choice.
+
     Args:
         low: The smallest value.
         high: The largest value.
@@ -78,6 +94,49 @@ def number(low: float, high: float) -> Number:
         The rule for the field.
     """
     return Number(min=low, max=high, integer=False)
+
+
+def decimal(low: float, high: float, *, places: int = 2) -> Number:
+    """Let a field hold a number with a few decimals, such as a price.
+
+    The game gets a float, or an int if the bot sent one. To add values exactly, turn each into
+    whole units first, as in `round(price * 100)`.
+
+    Args:
+        low: The smallest value.
+        high: The largest value.
+        places: The most digits after the decimal point, from 1 to 15.
+
+    Returns:
+        The rule for the field.
+    """
+    return Number(min=low, max=high, integer=False, places=places)
+
+
+def list_of(*, at_most: int, at_least: int = 0, **each: Number | Option) -> ListOf:
+    """Let a field hold a list of objects, such as orders.
+
+    Example:
+        `list_of(at_most=5, side=one_of(["buy", "sell"]), limit=decimal(0, 100))` allows
+        `[{"side": "buy", "limit": 41.25}]`.
+
+    Args:
+        at_most: The longest list allowed, which is at most 1000.
+        at_least: The shortest list allowed.
+        **each: What each field of an object may hold. An object must have exactly these.
+
+    Returns:
+        The rule for the field.
+
+    Raises:
+        TypeError: If a field has a value and not a rule, or a rule for another list.
+    """
+    _check_rules(each)
+    for name, rule in cast("dict[str, object]", each).items():
+        if isinstance(rule, Items | ListOf):
+            message = f"{name} is a list inside a list, which is not possible"
+            raise TypeError(message)
+    return ListOf(min_items=at_least, max_items=at_most, each=each)
 
 
 def _choices(values: Iterable[object]) -> tuple[JsonValue, ...]:
@@ -122,11 +181,16 @@ def some_of(
     return Items(items=_choices(values), min_items=at_least, max_items=at_most, repeats=repeats)
 
 
-def _lowest(rule: Number | Option | Items) -> JsonValue:
+def _lowest(rule: Rule) -> JsonValue:
     if isinstance(rule, Number):
         return rule.min
     if isinstance(rule, Option):
         return rule.options[0]
+    if isinstance(rule, ListOf):
+        return [
+            {name: _lowest(field) for name, field in rule.each.items()}
+            for _ in range(rule.min_items)
+        ]
     if rule.repeats:
         return [rule.items[0]] * rule.min_items
     return list(rule.items[: rule.min_items])

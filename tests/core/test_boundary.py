@@ -122,6 +122,14 @@ def ended(**changes: object) -> dict[str, object]:
         (happened(payload=MARKER), "mark the values in an event's payload"),
         # Numbers in places of their own.
         (choice({"min": 0, "max": 2**53}), "legal actions are wrong: integers"),
+        (
+            choice({"max_items": 1, "each": {"y": {"options": [MARKER]}}}),
+            "legal actions are wrong: keys that start with",
+        ),
+        (
+            choice({"max_items": 1, "each": {"y": {"min": 0, "max": 2**53}}}),
+            "legal actions are wrong: integers",
+        ),
         ({**POSITION, "draws": [{"stream": "a", "op": "b", "args": [2**60], "value": 1}]}, "draw"),
         (
             {**POSITION, "draws": [{"stream": "a", "op": "b", "args": [], "value": 1, CARD: 1}]},
