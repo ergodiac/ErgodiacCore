@@ -27,6 +27,12 @@ def nest(value, levels) -> JsonValue:
     return value
 
 
+def nest_in_objects(value, levels) -> JsonValue:
+    for _ in range(levels):
+        value = {"a": value}
+    return value
+
+
 def test_a_marker_lists_each_seat_once_in_order():
     assert hidden("7h", [2, 0, 2]) == {"$hidden": {"visible_to": [0, 2], "value": "7h"}}
     assert hidden("7h", iter(())) == {"$hidden": {"visible_to": [], "value": "7h"}}
@@ -92,6 +98,7 @@ MALFORMED = [
     {"$hidden": {"visible_to": [-1], "value": PRIVATE}},
     {"$hidden": {"visible_to": [1, 0], "value": PRIVATE}},
     {"$hidden": {"visible_to": [0, 0], "value": PRIVATE}},
+    {"$hidden": {"visible_to": [0, 0, 1], "value": PRIVATE}},
     {"$hidden": {"visible_to": [0], "value": PRIVATE}, "x": 1},
     {"$hidden": {"visible_to": [0], "value": PRIVATE}, "$redacted": True},
     {"$redacted": False},
@@ -136,7 +143,11 @@ def test_a_viewer_is_a_seat_or_nobody(seat):
 
 def test_a_game_names_only_players_and_redacts_nothing():
     check([hidden(1, [0, 1]), hidden(2, [])], 2)
-    for state in (hidden(PRIVATE, [2]), hidden([hidden(PRIVATE, [0, 2])], [])):
+    for state in (
+        hidden(PRIVATE, [2]),
+        hidden(PRIVATE, [7]),
+        hidden([hidden(PRIVATE, [0, 2])], []),
+    ):
         with pytest.raises(ValueError, match="match of 2 players") as error:
             check(state, 2)
         assert PRIVATE not in str(error.value)
@@ -156,12 +167,18 @@ def test_a_game_sends_only_what_every_language_reads(bad):
 def test_the_depth_limit():
     loop = []
     loop.append(loop)
-    deepest = [nest(1, MAX_DEPTH), nest(hidden(1, [0]), MAX_DEPTH - 2)]
+    deepest = [
+        nest(1, MAX_DEPTH),
+        nest_in_objects(1, MAX_DEPTH),
+        nest(hidden(1, [0]), MAX_DEPTH - 2),
+    ]
     too_deep = [
         nest(1, MAX_DEPTH + 1),
         nest(hidden([], [0]), MAX_DEPTH - 2),
         hidden(nest(1, MAX_DEPTH - 1), []),
         nest(1, 100_000),
+        nest_in_objects(1, MAX_DEPTH + 1),
+        nest_in_objects(1, 100_000),
         loop,
     ]
     for state in deepest:
