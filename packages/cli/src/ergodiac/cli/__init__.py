@@ -19,6 +19,7 @@ __version__ = version("ergodiac")
 _COMMANDS = {
     "games": "list the installed games, or explain one",
     "new": "create a bot that already plays",
+    "match": "play a match between bots",
 }
 
 _INTERRUPTED = 130

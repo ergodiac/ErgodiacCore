@@ -2,6 +2,21 @@
 
 The `ergodiac` command. This package is published as `ergodiac` and installs the other packages.
 
+```sh
+ergodiac games                              # the installed games, and the rules of each
+ergodiac new mybot --game take_stones       # a bot that already plays
+ergodiac match take_stones mybot            # a match against the random bot
+```
+
+A bot is a folder with a `bot.py`, or one `.py` file. A game is a name, or a place such as
+`mygame.py:MyGame`. A package adds its own games in the entry point group `ergodiac.games`.
+
+`ergodiac match` keeps the replay, what each bot was sent and what it wrote in `matches/0001`. To
+look for a mistake in your bot, play that match again for your bot alone, with
+`python mybot/bot.py matches/0001/bot0.jsonl`. Then `breakpoint()` works too.
+
+Bots run as ordinary programs with your own rights, so only run bots that you trust.
+
 **Status:** in progress. Pre-alpha, and nothing is published yet.
 
 **Does not belong here:** Logic that a library user would also need. That belongs in the package it concerns.
