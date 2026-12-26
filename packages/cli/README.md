@@ -6,6 +6,7 @@ The `ergodiac` command. This package is published as `ergodiac` and installs the
 ergodiac games                              # the installed games, and the rules of each
 ergodiac new mybot --game take_stones       # a bot that already plays
 ergodiac match take_stones mybot            # a match against the random bot
+ergodiac match take_stones mybot --matches 20     # who is better?
 ```
 
 A bot is a folder with a `bot.py`, or one `.py` file. A game is a name, or a place such as

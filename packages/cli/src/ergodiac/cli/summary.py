@@ -8,7 +8,7 @@ from ergodiac.cli.play import Played
 from ergodiac.core.boundary import Description
 from ergodiac.core.outcome import Outcome
 
-__all__ = ["places", "show_failures", "show_match", "words"]
+__all__ = ["places", "show_failures", "show_log", "show_match", "words"]
 
 _MOST_FAILURES = 10
 _LOG_LINES = 15
@@ -17,8 +17,14 @@ _REPORTS = ("Your code failed", "Timeout (")
 _SDK_LINE = re.compile(r'\s*File ".*ergodiac[/\\]sdk[/\\]\w+\.py", line ')
 
 
-def show_match(played: Played, about: Description) -> None:
-    """Print the scores and what went wrong."""
+def show_match(played: Played, about: Description, *, whole_logs: bool) -> None:
+    """Print the scores and what went wrong.
+
+    Args:
+        played: The match.
+        about: The game.
+        whole_logs: Whether to print all that the bots wrote, and not only what explains a failure.
+    """
     outcome = played.result.outcome
     ending = "no result" if outcome is None else outcome.reason
     print(f"{about.name}: {played.steps} steps, {played.seconds:.1f} s, {ending}")
@@ -29,7 +35,9 @@ def show_match(played: Played, about: Description) -> None:
     for note in played.notes:
         print(note)
     for seat in range(len(played.names)):
-        show_failures(played, seat)
+        show_failures(played, seat, with_log=not whole_logs)
+        if whole_logs:
+            show_log(played, seat)
 
 
 def _show_scores(played: Played, outcome: Outcome, about: Description) -> None:
@@ -67,7 +75,14 @@ def words(outcome: Outcome, *, higher_wins: bool) -> list[str]:
     return results
 
 
-def show_failures(played: Played, seat: int) -> None:
+def show_log(played: Played, seat: int) -> None:
+    """Print all that a bot wrote."""
+    log = played.logs[seat]
+    who = f"player {seat} ({printable(played.names[seat])})"
+    print(f"The log of {who}:\n{log.rstrip()}\n" if log.strip() else f"The log of {who} is empty.")
+
+
+def show_failures(played: Played, seat: int, *, with_log: bool = True) -> None:
     """Explain what went wrong with one bot, with the part of its log that helps most."""
     failures = [failure for failure in played.failures if failure.seat == seat]
     if not failures:
@@ -81,6 +96,8 @@ def show_failures(played: Played, seat: int) -> None:
             print(f"{who}, step {failure.step}: {failure.cause}, {failure.effect}")
     if len(failures) > _MOST_FAILURES:
         print(f"{who} failed {len(failures) - _MOST_FAILURES} more times")
+    if not with_log:
+        return
     print("From its log:" if played.logs[seat].strip() else "Its log is empty.")
     for line in _excerpt(played.logs[seat]):
         print(f"  {line}")
