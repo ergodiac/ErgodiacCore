@@ -112,7 +112,8 @@ variables or class attributes. Many matches can run side by side in one process.
 
 You cannot write your own `__init__`. Use `setup`. The names in this table and the names of the
 methods are taken, so keep the cards in `self.cards` and not in `self.state`. An event is copied when
-you emit it, so you may change the payload afterwards.
+you emit it, so you may change the payload afterwards. In a payload you can hide single values
+with `hidden`, but not the whole payload. To tell only some players, use `visible_to`.
 
 ### Settings
 
