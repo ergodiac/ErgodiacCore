@@ -113,7 +113,14 @@ def decimal(low: float, high: float, *, places: int = 2) -> Number:
     return Number(min=low, max=high, integer=False, places=places)
 
 
-def list_of(*, at_most: int, at_least: int = 0, **each: Number | Option) -> ListOf:
+def list_of(
+    fields: Mapping[str, Number | Option] | None = None,
+    /,
+    *,
+    at_most: int,
+    at_least: int = 0,
+    **each: Number | Option,
+) -> ListOf:
     """Let a field hold a list of objects, such as orders.
 
     Example:
@@ -121,6 +128,8 @@ def list_of(*, at_most: int, at_least: int = 0, **each: Number | Option) -> List
         `[{"side": "buy", "limit": 41.25}]`.
 
     Args:
+        fields: The same as `each`, in a dictionary. It can also name a field `at_most` or
+            `at_least`.
         at_most: The longest list allowed, which is at most 1000.
         at_least: The shortest list allowed.
         **each: What each field of an object may hold. An object must have exactly these.
@@ -129,14 +138,19 @@ def list_of(*, at_most: int, at_least: int = 0, **each: Number | Option) -> List
         The rule for the field.
 
     Raises:
-        TypeError: If a field has a value and not a rule, or a rule for another list.
+        TypeError: If a field has a value and not a rule, or a rule for another list. Also if the
+            fields are given in both ways.
     """
-    _check_rules(each)
-    for name, rule in cast("dict[str, object]", each).items():
+    if fields is not None and each:
+        message = "give the fields of list_of in a dictionary or by name, not both"
+        raise TypeError(message)
+    rules = each if fields is None else dict(fields)
+    _check_rules(rules)
+    for name, rule in cast("dict[str, object]", rules).items():
         if isinstance(rule, Items | ListOf):
             message = f"{name} is a list inside a list, which is not possible"
             raise TypeError(message)
-    return ListOf(min_items=at_least, max_items=at_most, each=each)
+    return ListOf(min_items=at_least, max_items=at_most, each=rules)
 
 
 def _choices(values: Iterable[object]) -> tuple[JsonValue, ...]:

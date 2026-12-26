@@ -51,7 +51,8 @@ We take the first option of each.
 - `{"min": 0, "max": 100, "integer": false, "places": 2}` allows a number with at most 2 decimals.
 - The specification tells authors to protect standard input as well as output.
 
-The protocol's number stays 1.
+The protocol's number stays 1, and so does the replay's `format_version`. After a release, a new kind of
+rule changes both.
 
 ## Consequences
 
