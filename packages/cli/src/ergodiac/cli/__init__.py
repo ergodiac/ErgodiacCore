@@ -18,6 +18,7 @@ __version__ = version("ergodiac")
 # `Command`. Only the one that is used is imported, so that `ergodiac --help` stays fast.
 _COMMANDS = {
     "games": "list the installed games, or explain one",
+    "new": "create a bot that already plays",
 }
 
 _INTERRUPTED = 130
