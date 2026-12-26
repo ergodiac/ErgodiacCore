@@ -23,8 +23,10 @@ from ergodiac.core.env import (
     Turn,
     allow,
     allow_any,
+    decimal,
     hidden,
     integer,
+    list_of,
     number,
     one_of,
     some_of,
@@ -534,6 +536,39 @@ def test_one_draw_changes_and_the_others_do_not(changed: int):
 def test_a_draw_with_one_possible_value_is_not_changed():
     for op, args in (("shuffle", (1,)), ("randint", (3, 3)), ("choice", (1,)), ("sample", (5, 0))):
         assert options(DrawRecord(stream="a", op=op, args=args, value=0)) == 0
+
+
+def test_the_actions_cover_decimals_and_lists_of_objects():
+    rng = random.Random(1)  # noqa: S311  # reason: seeded generator for test data
+    chooser = Chooser(rng.randrange, budget=0)
+    rule = allow(
+        "trade",
+        price=decimal(-1, 1.5),
+        fine=decimal(0, 9, places=15),
+        orders=list_of(at_least=1, at_most=3, side=one_of(["buy", "sell"]), limit=decimal(0, 1)),
+        many=list_of(at_most=1000, n=integer(0, 1)),
+    )
+    actions = [listed_action(rule, chooser) for _ in range(500)]
+    assert all(rule.problem(action) is None for action in actions)
+    prices = {str(action["price"]) for action in actions}
+    assert {"-1", "1.5", "0", "1"} <= prices
+    assert len(prices) > 80
+    orders = [cast("list[dict[str, Any]]", action["orders"]) for action in actions]
+    assert {len(items) for items in orders} == {1, 2, 3}
+    assert {item["side"] for items in orders for item in items} == {"buy", "sell"}
+    longest = max(len(cast("list[Any]", action["many"])) for action in actions)
+    assert 20 < longest < 1000
+
+
+@pytest.mark.parametrize("places", range(1, 16))
+def test_the_largest_decimals_can_be_chosen(places: int):
+    rng = random.Random(places)  # noqa: S311  # reason: seeded generator for test data
+    chooser = Chooser(rng.randrange, budget=0)
+    most = (2**53 - 1) / 10**places
+    for low in (-most, most - most / 2**50):
+        rule = allow("a", x=decimal(round(low, places), most, places=places))
+        actions = [listed_action(rule, chooser) for _ in range(300)]
+        assert all(rule.problem(action) is None for action in actions)
 
 
 def test_the_actions_cover_a_rule():

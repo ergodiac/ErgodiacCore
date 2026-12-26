@@ -1,6 +1,7 @@
 """Legal actions, and the check of a bot's reply against them."""
 
 import json
+from decimal import Decimal
 
 import pytest
 from hypothesis import given
@@ -11,6 +12,7 @@ from ergodiac.core.legal import (
     Items,
     LegalAction,
     LegalActions,
+    ListOf,
     Number,
     Option,
     Violation,
@@ -178,6 +180,133 @@ def test_a_huge_reply_is_not_read_again_for_every_rule():
     assert Counted.reads == 0
 
 
+ORDERS = {
+    "max_items": 5,
+    "each": {
+        "side": {"options": ["buy", "sell"]},
+        "quantity": {"min": 1, "max": 10},
+        "limit": {"min": -10_000, "max": 10_000, "integer": False, "places": 2},
+    },
+}
+ORDER = {"side": "buy", "quantity": 3, "limit": 41.25}
+
+
+def problem(orders, rule=ORDERS):
+    found = violation(
+        {"kind": "trade", "orders": orders},
+        [
+            LegalAction.model_validate_json(
+                json.dumps({"kind": "trade", "fields": {"orders": rule}})
+            )
+        ],
+    )
+    if found is None:
+        return None
+    assert (found.code, found.field) == ("bad_value", "orders")
+    return found.reason
+
+
+@pytest.mark.parametrize(
+    "orders", [[], [ORDER], [ORDER] * 5, [{**ORDER, "limit": 41}], [{**ORDER, "limit": 41.0}]]
+)
+def test_a_list_of_objects_is_accepted(orders):
+    assert problem(orders) is None
+
+
+@pytest.mark.parametrize(
+    ("orders", "reason"),
+    [
+        ({}, "orders is not a list"),
+        ([ORDER] * 6, "orders does not have 0 to 5 items"),
+        ([ORDER, 1], "orders item 2 is not an object"),
+        ([[ORDER]], "orders item 1 is not an object"),
+        ([{"side": "buy", "limit": 1}], "orders item 1 needs the field quantity"),
+        ([ORDER, {**ORDER, "\x9bnote": 1}], r'orders item 2 has no field "\u009bnote"'),
+        ([{**ORDER, "limit": 41.255}], "orders item 1: limit has more than 2 decimals"),
+        ([{**ORDER, "limit": 10_000.01}], "orders item 1: limit is outside -10000 to 10000"),
+        ([{**ORDER, "limit": "1"}], "orders item 1: limit is not a number"),
+        ([ORDER, {**ORDER, "quantity": 0}], "orders item 2: quantity is outside 1 to 10"),
+        ([{**ORDER, "quantity": 3.0}], "orders item 1: quantity is not an integer"),
+        ([{**ORDER, "side": ["buy"]}], "orders item 1: side is not one of the options"),
+    ],
+)
+def test_a_refusal_names_the_item(orders, reason):
+    assert problem(orders) == reason
+
+
+def test_every_price_in_cents_is_accepted():
+    rule = Number(min=-10_000, max=10_000, integer=False, places=2)
+    assert all(rule.problem(cents / 100) is None for cents in range(-1_000_000, 1_000_001))
+    # As text, a price takes the same way as in a message.
+    assert all(rule.problem(json.loads(f"{n // 100}.{n % 100:02}")) is None for n in range(10**5))
+
+
+@pytest.mark.parametrize("places", range(1, 16))
+def test_the_largest_decimals_are_accepted_as_limits(places):
+    most = (2**53 - 1) / 10**places
+    rule = Number(min=-most, max=most, integer=False, places=places)
+    assert rule.problem(most) is None
+    assert rule.problem(-most) is None
+    beyond = round(most * 1.01, places)
+    with pytest.raises(ValidationError, match="too large"):
+        Number(min=0, max=beyond, integer=False, places=places)
+
+
+@given(st.integers(1, 15), st.data())
+def test_the_decimals_agree_with_the_shortest_way_to_write_a_number(places, data):
+    most = (2**53 - 1) // 10**places
+    rule = Number(min=-most, max=most, integer=False, places=places)
+    unit = data.draw(st.integers(-most * 10**places, most * 10**places))
+    assert rule.problem(unit / 10**places) is None
+    value = data.draw(st.floats(-most, most))
+    digits = Decimal(repr(value)).normalize().as_tuple().exponent
+    assert isinstance(digits, int)
+    assert (rule.problem(value) is None) == (-digits <= places)
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        {"min": 0, "max": 1, "places": 2},
+        {"min": 0, "max": 1, "integer": True, "places": 2},
+        {"min": 0, "max": 1, "integer": False, "places": 0},
+        {"min": 0, "max": 1, "integer": False, "places": 16},
+        {"min": 0, "max": 1.005, "integer": False, "places": 2},
+        {"min": 0, "max": 2**53 // 100 + 1, "integer": False, "places": 2},
+        {"max_items": 1001, "each": {"x": {"options": [1]}}},
+        {"min_items": 2, "max_items": 1, "each": {"x": {"options": [1]}}},
+        {"max_items": 1, "each": {}},
+        {"max_items": 1, "each": {"Bad": {"options": [1]}}},
+        {"max_items": 1, "each": {"x": {"items": [1], "max_items": 1}}},
+        {"max_items": 1, "each": {"x": ORDERS}},
+        {**ORDERS, "items": [1]},
+    ],
+)
+def test_a_wrong_decimal_or_list_is_refused(field):
+    with pytest.raises(ValidationError):
+        LegalAction.model_validate_json(json.dumps({"kind": "a", "fields": {"x": field}}))
+
+
+def test_the_usual_values_are_not_written_as_null():
+    assert "places" not in Number(min=0, max=1).model_dump(mode="json")
+    assert Number(min=0, max=1, integer=False, places=2).model_dump(mode="json")["places"] == 2
+
+
+def test_a_long_list_of_objects_is_checked_without_comparing_every_option():
+    class Counted(int):
+        compared = 0
+
+        def __eq__(self, other):
+            Counted.compared += 1
+            return super().__eq__(other)
+
+        __hash__ = int.__hash__
+
+    rule = {"max_items": 1000, "each": {"n": {"options": list(range(1000))}}}
+    assert problem([{"n": Counted(999)}] * 1000, rule) is None
+    assert Counted.compared < 10_000
+
+
 def test_the_shortest_list_and_repeats_are_checked():
     short = one({"items": [1, 2], "min_items": 1, "max_items": 2})
     assert violation({"kind": "a", "x": []}, short) is not None
@@ -220,6 +349,7 @@ def test_the_fields_of_a_rule_say_which_kind_it_is():
         Number: {"min": 0, "max": 5},
         Option: {"options": [1, 2]},
         Items: {"items": [1, 2], "max_items": 1},
+        ListOf: {"max_items": 1, "each": {"n": {"options": [1]}}},
     }
     for kind, fields in kinds.items():
         action = LegalAction.model_validate_json(json.dumps({"kind": "a", "fields": {"x": fields}}))
