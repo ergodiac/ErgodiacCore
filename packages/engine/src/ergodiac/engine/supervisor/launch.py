@@ -65,10 +65,12 @@ class BotProgram:
         command: The program and its arguments, such as `("python", "bot.py")`. The name `python`
             means the Python that runs the match. A path is relative to the folder.
         folder: The bot's own folder, in which it runs.
+        packages: A folder of packages that it may import, besides what comes with Python.
     """
 
     command: tuple[str, ...]
     folder: Path
+    packages: Path | None = None
 
 
 @final
@@ -214,12 +216,16 @@ def is_own_fault(error: OSError) -> bool:
     return error.errno in _OWN_FAULTS
 
 
-def environment(runner: Mapping[str, str] = os.environ) -> dict[str, str]:
+def environment(
+    runner: Mapping[str, str] = os.environ, packages: Path | None = None
+) -> dict[str, str]:
     """Make the environment of a bot. It holds nothing private, such as a token of the runner."""
     kept = {name: runner[name] for name in _PASSED_ON if name in runner}
     if sys.platform == "win32" and _python() != sys.executable:
         # This way it still finds the packages of the environment. `multiprocessing` does the same.
         kept["__PYVENV_LAUNCHER__"] = sys.executable
+    if packages is not None:
+        kept["PYTHONPATH"] = str(packages)
     return kept | one_thread()
 
 
@@ -304,7 +310,7 @@ class PlainLauncher:
     def launch(self, program: BotProgram, limits: Limits, seat: int) -> Launched:
         """Start a bot. See `Launcher`."""
         del seat
-        variables = environment()
+        variables = environment(packages=program.packages)
         process = subprocess.Popen(  # noqa: S603  # reason: running the bot's own program is the purpose
             find_program(program, variables.get("PATH")),
             cwd=program.folder,

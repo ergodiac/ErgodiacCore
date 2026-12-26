@@ -31,6 +31,7 @@ Inside option 1 there were these choices:
 | A bot's answer ends a request, and a bad line does not | The number of failures does not depend on timing | Ending the request at the first bad line |
 | A timeout counts towards a forfeit only if the bot owed no earlier answer | One slow answer is one failure, although it also misses the next requests | Counting every timeout |
 | On Linux, bots are fenced in with `bubblewrap` inside a systemd scope | No administrator rights when it runs, no image and no background service | Limits on time and memory only: a bot could then read the seed from the runner's memory |
+| Extra packages for bots come from one folder, which the organiser fills once for an event | Everybody has the same, and it can be recorded in the replay | Each bot brings a list: the server would install what strangers choose |
 | If a bot does not start, the match is called off, and the failure counts against that bot | The other players do not get a result from a distorted game | Playing on without it |
 | A bot is paused while it is not being asked, unless the game allows it to think then | It must not work on information that is out of date, and writing background code is not what a match should test. It cost less than 0.1 ms for a request on Linux, Windows and macOS | Allowing it everywhere, which needs no code |
 | A game with its own rule for failures is told of every missed request, and whether the bot was still busy with an earlier one | Only the game knows what a slow answer should cost by its rules | Telling it only of the first |

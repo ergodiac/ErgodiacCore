@@ -6,6 +6,7 @@ are in `specs/supervisor/README.md`.
 """
 
 import os
+import posixpath
 import secrets
 import subprocess
 import sys
@@ -31,7 +32,7 @@ __all__ = ["Fence", "FenceError", "python_folders"]
 
 _GROUPS: Final = Path("/sys/fs/cgroup")
 _SLICE = "app.slice"
-_BOT, _PYTHON = "/bot", "/python"
+_BOT, _PYTHON, _PACKAGES = "/bot", "/python", "/packages"
 _TEMPORARY_BYTES = 16 << 20
 _NOBODY = "65534"
 # What a Python that brings its own libraries still needs from the system. The last two are for the
@@ -104,6 +105,12 @@ def python_folders() -> dict[str, Path]:
             home = next((place for place in places if (place / "libc.so.6").exists()), folder)
             shown |= {str(home / lib): home / lib for lib in _LIBRARIES if (home / lib).exists()}
     return shown
+
+
+def _covers_packages(place: str) -> bool:
+    """Say whether something shown there would hide or change the packages of the event."""
+    parts = posixpath.normpath("/" + place.lstrip("/")).split("/")
+    return parts[1] in {"", _PACKAGES.strip("/")}
 
 
 def _physical_cores() -> list[int]:
@@ -228,7 +235,14 @@ class Fence:
             shown: More files and folders that every bot may read, by the place where it sees them.
             cores: The processor cores for the bots, by seat. The usual value is every core that
                 this program may use. Matches that run at once need different ones.
+
+        Raises:
+            ValueError: If `shown` uses the place of the packages, which the replay names.
         """
+        for place in shown or {}:
+            if _covers_packages(place):
+                message = f"{place!a} is the place of the packages. Name them in the match request"
+                raise ValueError(message)
         self._shown = python_folders() | dict(shown or {})
         self._cores = list(_physical_cores() if cores is None else cores)
         self._filter = make_filter()
@@ -303,13 +317,20 @@ class Fence:
         status, writes_status = os.pipe()
         os.set_blocking(status, False)  # reason: it takes no name
         given = [writes_status]
+        # The order matters: `_options` empties the environment, and ends by closing the root.
+        shown = named = ()
+        if program.packages is not None:
+            shown = ("--ro-bind", str(program.packages), _PACKAGES)
+            named = ("--setenv", "PYTHONPATH", _PACKAGES)
         try:
             given.append(_file_of(self._filter))
             options = [
+                *shown,
                 *self._options(program.folder.absolute()),
+                *named,
                 *("--json-status-fd", str(given[0]), "--seccomp", str(given[1])),
             ]
-            given.append(_file_of(b"".join(option.encode() + b"\0" for option in options)))
+            given.append(_file_of(b"".join(os.fsencode(option) + b"\0" for option in options)))
             process = subprocess.Popen(  # noqa: S603  # reason: running the bot's own program is the purpose
                 [
                     *core,

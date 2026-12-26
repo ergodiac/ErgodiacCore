@@ -13,6 +13,7 @@ from ergodiac.engine.supervisor.launch import (
     PlainLauncher,
     Protections,
 )
+from ergodiac.engine.supervisor.packages import Packages, read_packages
 from ergodiac.engine.supervisor.process import ProcessSupervisor
 from ergodiac.engine.supervisor.windows import JobLauncher
 
@@ -27,8 +28,10 @@ __all__ = [
     "Launched",
     "Launcher",
     "Limits",
+    "Packages",
     "PlainLauncher",
     "ProcessSupervisor",
     "Protections",
     "Supervisor",
+    "read_packages",
 ]

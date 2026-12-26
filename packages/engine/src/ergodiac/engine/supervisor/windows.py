@@ -171,7 +171,7 @@ if sys.platform == "win32":
         if limits.processes is not None:
             wanted.flags |= _ACTIVE_PROCESSES
             wanted.processes = limits.processes
-        variables = environment()
+        variables = environment(packages=program.packages)
         command = find_program(program, variables.get("PATH"))
         job = _must(_kernel.CreateJobObjectW, None, None)
         try:
