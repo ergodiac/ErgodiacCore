@@ -27,7 +27,8 @@ need two more tools, which `sh scripts/install_tools.sh` downloads into `.tools/
 Windows, run the scripts in Git Bash.
 
 CI tests pull requests on Linux and Windows. It tests macOS after the merge, because GitHub's macOS
-runners are often unavailable.
+runners are often unavailable. The tests use Python 3.12, the oldest version that every package
+supports. On Linux they also run on Python 3.15, the newest.
 
 ## Make a change
 
