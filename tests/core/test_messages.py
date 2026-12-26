@@ -78,6 +78,7 @@ FROM_BOT = [
     Ready(name="careful", sdk="python/0.1.0"),
     Action(id=3, action={"kind": "bid", "amount": 2, "card": None}),
     Error(message="no more ideas"),
+    Error(id=3, message="IndexError: list index out of range"),
 ]
 
 
@@ -341,6 +342,23 @@ def test_the_longest_line_that_is_sent():
     item = EventItem(kind="a", payload={"x": "x" * MAX_LINE_BYTES})
     with pytest.raises(ValueError, match="more than 1048576"):
         encode(Event(events=(item,)))
+
+
+def test_a_request_names_the_default_action_if_there_is_one():
+    assert "default" not in json.loads(encode(ACT))
+    message = ACT.model_copy(update={"default": {"kind": "pass"}})
+    assert json.loads(encode(message))["default"] == {"kind": "pass"}
+    assert decode_message(encode(message)) == message
+
+
+def test_an_error_can_name_a_request():
+    assert decode_reply(b'{"type":"error","id":7,"message":"x"}') == Error(id=7, message="x")
+    for line in (b'{"type":"error","message":"x"}', b'{"type":"error","id":null,"message":"x"}'):
+        message = decode_reply(line)
+        assert isinstance(message, Error)
+        assert message.id is None
+    with pytest.raises(BadMessage, match='"id"'):
+        decode_reply(b'{"type":"error","id":"7","message":"x"}')
 
 
 def test_null_means_not_given():

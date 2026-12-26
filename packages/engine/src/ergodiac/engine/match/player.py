@@ -19,7 +19,9 @@ from ergodiac.engine.supervisor.facts import Bot, Fact
 
 __all__ = ["Answer", "MachineError", "Player"]
 
-type Status = Literal["ok", "timeout", "invalid", "crash", "protocol", "limit_exceeded"]
+type Status = Literal["ok", "timeout", "invalid", "error", "crash", "protocol", "limit_exceeded"]
+
+_MAX_REASON = 200
 
 
 class MachineError(Exception):
@@ -63,6 +65,12 @@ class _Open:
         self.cpu_ns = cpu_ns
         self.bad: BadMessage | None = None
         self.busy: bool | None = None  # Known once everything that came before it has been read.
+
+
+def _explain(error: Error) -> str:
+    """Repeat what a bot says about its failure, as printable ASCII."""
+    text = error.message.encode("unicode_escape").decode("ascii")
+    return f"the bot's code failed: {text}"[:_MAX_REASON]
 
 
 def _event_lines(items: tuple[EventItem, ...]) -> Iterable[bytes]:
@@ -224,39 +232,41 @@ class Player:
                 status = self._failure(fact)
                 return Answer(status, code=status, reason=fact.detail, wall_ns=wall)
             try:
-                action = self._read(fact)
+                message = self._read(fact)
             except BadMessage as error:
                 request.bad = request.bad or error
                 continue
-            if action is None:
+            if message.id is None:
                 self.end()
                 return Answer("crash", code="crash", reason="the bot sent error", wall_ns=wall)
-            if action.id == self.asked:
-                return self._answer(request, action, wall)
-            self._answered = max(self._answered, action.id)  # A late answer, which is dropped.
+            if message.id == self.asked:
+                return self._answer(request, message, wall)
+            self._answered = max(self._answered, message.id)  # A late answer, which is dropped.
         return None
 
-    def _read(self, fact: Fact) -> Action | None:
-        """Read a line. None means that the bot sent `error`."""
+    def _read(self, fact: Fact) -> Action | Error:
+        """Read a line: an answer, or an `error` without an `id`, which can come at any time."""
         if fact.kind == "too_long":
             code, reason = "too_long", "the line has too many bytes"
             raise BadMessage(code, reason)
         message = decode_reply(fact.line)
-        if isinstance(message, Error):
-            return None
-        if isinstance(message, Ready) or not 1 <= message.id <= self.asked:
+        if isinstance(message, Error) and message.id is None:
+            return message
+        if isinstance(message, Ready) or not 1 <= (message.id or 0) <= self.asked:
             code, reason = "not_asked_for", f"nobody asked for this {message.type}"
             raise BadMessage(code, reason)
         return message
 
-    def _answer(self, request: _Open, action: Action, wall: int) -> Answer:
+    def _answer(self, request: _Open, message: Action | Error, wall: int) -> Answer:
         self._bank -= max(0, wall - request.allowance)
         self.missed_in_a_row = 0
         busy, cpu = self._close(request)
-        self._answered = action.id
+        self._answered = self.asked
         if (bad := request.bad) is not None:
             return Answer("protocol", None, bad.code, bad.reason, wall, busy=busy, cpu_ns=cpu)
-        return Answer("ok", action.action, wall_ns=wall, busy=busy, cpu_ns=cpu)
+        if isinstance(message, Error):
+            return Answer("error", None, "error", _explain(message), wall, busy=busy, cpu_ns=cpu)
+        return Answer("ok", message.action, wall_ns=wall, busy=busy, cpu_ns=cpu)
 
     def _miss(self, request: _Open, wall: int) -> Answer:
         self._bank = 0

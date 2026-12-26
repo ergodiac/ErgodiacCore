@@ -33,7 +33,7 @@
         },
         "status": {
           "$ref": "#/$defs/ergodiac__core__replay__Name",
-          "description": "How it went. Known: ok, timeout, invalid, crash, protocol, limit_exceeded, forfeit."
+          "description": "How it went. Known: ok, timeout, invalid, error, crash, protocol, limit_exceeded, forfeit."
         },
         "action": {
           "anyOf": [

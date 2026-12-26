@@ -49,12 +49,24 @@
     },
     "Error": {
       "additionalProperties": false,
-      "description": "The bot cannot go on. The engine treats this as a crash.\n\nThe text is untrusted. Escape control characters before you log it.",
+      "description": "The bot failed, on one request or altogether.\n\nWith an `id`, the bot has no action for that request and goes on. Without one it cannot go on,\nand the engine treats this as a crash.\n\nThe text is untrusted. Escape control characters before you log it.",
       "properties": {
         "type": {
           "const": "error",
           "description": "The name of the message.",
           "type": "string"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The number of the request that this answers, or null if the bot cannot go on."
         },
         "message": {
           "description": "What went wrong.",

@@ -163,6 +163,11 @@ def slow(costs: dict[int, float], usual: float = 1, before: tuple[Any, ...] = ()
     return script
 
 
+def failed(message: dict[str, Any], text: str = "IndexError: no such card") -> dict[str, Any]:
+    """What a bot sends when its code fails on a request."""
+    return {"type": "error", "id": message["id"], "message": text}
+
+
 def says(answers: dict[int, Any]):
     """A bot that writes something else for some requests. A list holds several lines."""
 
@@ -263,6 +268,7 @@ READY = {"type": "ready", "name": "me"}
         ([(1, "exited")], "crash"),
         ([(1, "not_started")], "crash"),
         ([(1, {"type": "error", "message": "no"}), (1, READY)], "crash"),
+        ([(1, {"type": "error", "id": 1, "message": "no"}), (1, READY)], "crash"),
         ([(1, b"x"), (1, "limit_exceeded")], "limit_exceeded"),
         ([(1, {"type": "action", "id": 1, "action": {"kind": "go"}})], "timeout"),
     ],
@@ -312,6 +318,13 @@ ONE = {"type": "action", "id": 1, "action": {"kind": "go", "n": 0}}
         ([lambda m: act(m, action={"kind": "fly"})], "invalid", "unknown_kind"),
         ([lambda m: act(m, action={"kind": "go", "n": 9})], "invalid", "bad_value"),
         ([{"type": "error", "message": "x"}, act], "forfeit:crash", "crash"),
+        ([{"type": "error", "id": 2, "message": "x"}], "error", "error"),
+        ([{"type": "error", "id": 2, "message": "x"}, act], "error", "error"),
+        ([act, {"type": "error", "id": 2, "message": "x"}], "ok", None),
+        ([{"type": "error", "id": 1, "message": "x"}, act], "ok", None),
+        ([b"x", {"type": "error", "id": 2, "message": "x"}], "protocol", "not_json"),
+        ([{"type": "error", "id": 3, "message": "x"}, act], "protocol", "not_asked_for"),
+        ([{"type": "error", "id": 0, "message": "x"}, act], "protocol", "not_asked_for"),
         ([b"x", "exited"], "forfeit:crash", "crash"),
         (["limit_exceeded"], "forfeit:limit_exceeded", "limit_exceeded"),
     ],
@@ -373,6 +386,8 @@ def test_one_slow_answer_counts_once():
             3,
             "forfeit:invalid",
         ),
+        (says({n: [failed] for n in range(99)}), 3, "forfeit:error"),
+        (says({1: [failed], 2: [b"x", act], 4: [failed]}), 4, "forfeit:error"),
     ],
 )
 def test_when_a_bot_forfeits(bot, requests, last):
@@ -425,6 +440,62 @@ def test_a_game_that_handles_faults_is_told_of_each_one():
     assert [notice["applied"] for notice in played.notices()] == [None] * 3
     busy = [a.busy for step in played.replay.steps for a in step.actions if a.seat == 0]
     assert busy[:4] == [None, None, True, None]
+
+
+def test_an_error_on_one_request_costs_that_move_and_the_bot_goes_on():
+    played = play(Turns, says({2: [failed]}), good)
+    assert played.statuses() == ["ok", "error"] + ["ok"] * 10
+    [notice] = played.notices()
+    assert notice == {
+        "request_id": 2,
+        "code": "error",
+        "reason": "the bot's code failed: IndexError: no such card",
+        "applied": {"kind": "go", "n": 0},
+    }
+    assert played.got(0, "act")[1]["default"] == notice["applied"]
+    assert (played.result.faults, played.outcome.forfeits) == ((), ())
+
+
+def test_the_game_alone_decides_what_an_error_costs():
+    always = says({n: [failed] for n in range(99)})
+    played = play(Turns, always, good, about={"handles_faults": True}, failures=1)
+    assert played.statuses() == ["error"] * 12
+    assert [turn.faults for turn in Turns.seen] == [{0: "error"}] * 12
+    assert not any(turn.busy or turn.forfeits for turn in Turns.seen)
+    assert (played.result.faults, played.outcome.forfeits) == ((), ())
+
+
+def test_an_error_takes_time_like_an_answer():
+    def bot(message):
+        if message["type"] == "act" and message["id"] == 2:
+            yield 160, failed(message)
+        else:
+            yield from good(message)
+
+    clock = Clock(handshake_ms=1000, per_move_ms=100, bank_ms=70)
+    played = play(Turns, bot, clock=clock)
+    assert played.statuses()[:3] == ["ok", "error", "ok"]
+    assert [message["bank_ms"] for message in played.got(0, "act")[:3]] == [70, 70, 10]
+    # Late, it is a timeout. It then arrives during the next request, and is dropped.
+    assert play(Turns, bot).statuses()[:4] == ["ok", "timeout", "ok", "ok"]
+
+
+@pytest.mark.parametrize("text", ["", "\x1b[2J\u202e\x7f\n", "\N{GRINNING FACE}" * 1000])
+def test_what_a_bot_says_about_an_error_is_safe_to_show(text):
+    played = play(Turns, says({1: [lambda m: failed(m, text)]}))
+    reason = played.notices()[0]["reason"]
+    assert reason.startswith("the bot's code failed: ")
+    assert len(reason) <= 200
+    assert reason.isascii()
+    assert reason.isprintable()
+
+
+def test_a_request_without_a_default_action_names_none():
+    class NoDefault(Turns):
+        def default_action(self, seat):
+            return None
+
+    assert "default" not in play(NoDefault, good).got(0, "act")[0]
 
 
 # Time.
