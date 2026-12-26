@@ -1,0 +1,138 @@
+# Publish a release on PyPI. docs/releasing.md says how, step by step.
+#
+# It runs only when someone with write access starts it. Each upload then waits until the maintainer
+# approves it, because the environments `pypi-<package>` need a review. PyPI trusts this file's name
+# and those environments (trusted publishing), so no password or token is stored anywhere.
+#
+# Each package has its own environment, because PyPI does not accept two new projects with the same
+# repository, workflow and environment. `ergodiac-native` is not published yet.
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version to publish, as in Cargo.toml and every pyproject.toml
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  # Runs code from the repository and build tools from PyPI, so it gets no permissions.
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: {}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          python-version: "3.12"
+          # A cache could bring files from an earlier run into a release.
+          enable-cache: false
+      - name: Check that this commit has the version that was typed
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          found=$(uv version --short --package ergodiac)
+          echo "typed: $VERSION, found: $found"
+          test "$found" = "$VERSION"
+      - name: Build the wheels, and test them in clean environments
+        run: uv run --no-project scripts/check_wheels.py --no-native --out dist
+      - name: Build the source archives
+        run: uv build --sdist --all-packages --out-dir dist
+      - name: Check the licence, the notice and the metadata of every file
+        env:
+          ERGODIAC_DIST: dist
+        run: |
+          uv sync --locked --all-packages
+          uv run --no-sync pytest tests/packaging
+      - name: Put the files of each package in a folder of its own
+        run: |
+          for file in dist/*.whl dist/*.tar.gz; do
+            package=$(basename "$file" | cut -d- -f1 | tr _ -)
+            mkdir -p "release/$package"
+            mv "$file" "release/$package/"
+          done
+          sha256sum release/*/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: release/
+          if-no-files-found: error
+
+  # The upload jobs run no code from the repository. Each starts only when all the packages that its
+  # own need are on PyPI. tests/packaging/test_release_order.py checks the order.
+  first:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [ergodiac-core, ergodiac-sdk]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi-${{ matrix.package }}
+      url: https://pypi.org/project/${{ matrix.package }}/${{ inputs.version }}/
+    permissions:
+      id-token: write # proves to PyPI which workflow and environment this is
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: release/${{ matrix.package }}/
+
+  second:
+    needs: first
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [ergodiac-engine, ergodiac-games-kaboom, ergodiac-viewers]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi-${{ matrix.package }}
+      url: https://pypi.org/project/${{ matrix.package }}/${{ inputs.version }}/
+    permissions:
+      id-token: write # proves to PyPI which workflow and environment this is
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: release/${{ matrix.package }}/
+
+  third:
+    needs: second
+    strategy:
+      matrix:
+        package: [ergodiac]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi-${{ matrix.package }}
+      url: https://pypi.org/project/${{ matrix.package }}/${{ inputs.version }}/
+    permissions:
+      id-token: write # proves to PyPI which workflow and environment this is
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: release/${{ matrix.package }}/
