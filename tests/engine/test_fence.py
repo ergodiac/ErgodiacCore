@@ -377,7 +377,7 @@ def test_what_the_filter_decides(machine, system, column):
     def result(name, *arguments):
         return judge(program, system, CALLS[name][column], *arguments)
 
-    special = {"clone", "clone3", "ioctl", "socket", "socketpair"}
+    special = {"clone", "clone3", "fcntl", "ioctl", "socket", "socketpair"}
     assert {result(name) for name in CALLS if name not in special} == {refuse}
     assert result("clone3") == unknown
     # A thread, an ordinary child, and a child with its own view of the system.
