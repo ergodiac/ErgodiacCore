@@ -1,15 +1,194 @@
 # Releasing
 
-**Nothing is published yet, and no workflow can publish.** CI builds and tests wheels, then throws
-them away.
+**Nothing is published yet.** The first release will be 0.0.1. This page is for the maintainer. It
+assumes that you have never published a package.
 
-The first release will be 0.0.1. Before it:
+[PyPI](https://pypi.org/) is the public index that `pip install` reads. An upload is public at once
+and cannot be taken back, and a version number can never be used again. A mistake is repaired with a
+new version.
 
-1. The published packages do something useful. An empty upload does not reserve a name safely.
-2. Every wheel contains the Apache-2.0 licence text and the notice. They are only in the root of the
-   repository today.
-3. `sh scripts/check.sh` passes on the commit to be released.
-4. The version is the same in `Cargo.toml` and in every `pyproject.toml` under `packages/`. A test
-   checks this.
-5. `CHANGELOG.md` describes the release.
-6. Uploads use PyPI's trusted publishing, so that no long-lived token is stored.
+## How it works
+
+The workflow [release.yml](../.github/workflows/release.yml) runs only when you start it, on `main`.
+It builds and tests the files in a job without permissions. Then it stops, and uploads each package
+only after you approve it:
+
+| Stage | Packages | Why then |
+|---|---|---|
+| 1 | `ergodiac-core`, `ergodiac-sdk` | They need no other Ergodiac package |
+| 2 | `ergodiac-engine`, `ergodiac-games-kaboom`, `ergodiac-viewers` | They need `ergodiac-core` |
+| 3 | `ergodiac` | It needs all the others |
+
+A stage starts only when the one before it has finished, so everything on PyPI can be installed at
+any moment. No password is stored: GitHub proves to PyPI which workflow is asking (*trusted
+publishing*), and PyPI answers with a key that lasts 15 minutes.
+
+`ergodiac-native` is not published. It is a placeholder that no package needs, and PyPI refuses the
+wheel that our build makes (its name ends in `linux_x86_64`, and PyPI wants `manylinux`).
+
+## Once, before the first release
+
+### 1. The PyPI account
+
+1. Register at <https://pypi.org/account/register/> and confirm the email address. PyPI does not
+   accept a new project from an account without a confirmed address.
+2. In the account settings, choose "Generate recovery codes". Keep them where you can reach them
+   without your phone and computer, such as on paper. PyPI asks for one of them, to check.
+3. Add a second step for the login: a security key, or an app that makes codes. Add two if you can.
+   PyPI requires at least one. If you lose them all and the recovery codes, nobody can publish a
+   repair.
+
+Do not make an API token. This set-up does not use one.
+
+### 2. Six environments on GitHub
+
+Do this **before** step 3. If the workflow runs and an environment is missing, GitHub creates it
+without any protection.
+
+In the repository, open Settings, then Environments, then "New environment". Make one for each name:
+
+- `pypi-ergodiac-core`
+- `pypi-ergodiac-sdk`
+- `pypi-ergodiac-engine`
+- `pypi-ergodiac-games-kaboom`
+- `pypi-ergodiac-viewers`
+- `pypi-ergodiac`
+
+In each one:
+
+1. Tick "Required reviewers", and add yourself. Leave "Prevent self-review" off, or you cannot
+   approve a release that you started.
+2. Untick "Allow administrators to bypass configured protection rules".
+3. Press "Save protection rules".
+4. Under "Deployment branches and tags", choose "Selected branches and tags", and add the branch
+   `main`.
+
+In Settings, Actions, General, check that these actions are allowed: `actions/upload-artifact`,
+`actions/download-artifact` and `pypa/gh-action-pypi-publish`.
+
+### 3. Pending publishers on PyPI
+
+A *pending publisher* tells PyPI which workflow may create a project that does not exist yet. Open
+<https://pypi.org/manage/account/publishing/> and fill in the GitHub form:
+
+| Field | Value |
+|---|---|
+| PyPI project name | the package, such as `ergodiac-core` |
+| Owner | `ergodiac` |
+| Repository name | `ErgodiacCore` |
+| Workflow name | `release.yml` |
+| Environment name | `pypi-` and the package, such as `pypi-ergodiac-core` |
+
+PyPI allows **three pending publishers at a time**, and one stops being pending when its package is
+uploaded. So for the first release:
+
+| When | Add publishers for |
+|---|---|
+| Before you start | `ergodiac-core`, `ergodiac-sdk`, `ergodiac-engine` |
+| After stage 1 | `ergodiac-games-kaboom`, `ergodiac-viewers` |
+| After stage 2 | `ergodiac` |
+
+A pending publisher does not reserve the name. Until the upload, someone else can take it.
+
+## Every release
+
+### 1. Prepare a pull request
+
+1. Set the version everywhere. For example, from 0.0.0 to 0.0.1:
+
+   ```sh
+   sed -i 's/0\.0\.0/0.0.1/' Cargo.toml packages/*/pyproject.toml
+   uv lock
+   cargo update --workspace
+   git diff
+   ```
+
+   The version is also in the lines between our packages, such as `ergodiac-core==0.0.1`. Check in
+   the diff that nothing else changed. A test fails if one place is forgotten.
+2. In `CHANGELOG.md`, describe the release under its number and date.
+3. **For the first release only**, correct the sentences that say that nothing is published: in
+   `README.md`, `SECURITY.md`, `CHANGELOG.md` and at the top of this page. Check that each
+   `packages/*/README.md` still describes its package, because it becomes the page on PyPI.
+4. Decide whether every package does something useful. PyPI may remove empty projects that only hold
+   a name. `ergodiac` needs all five others, so either none of them is empty, or the empty one is
+   first taken out of its dependencies and out of the workflow.
+5. Run `sh scripts/check.sh`, merge the pull request, and wait until the `ci` check is green on
+   `main`.
+
+### 2. Start and approve
+
+1. On GitHub, open Actions, then "release", then "Run workflow". Choose the branch `main` and type
+   the version, such as `0.0.1`.
+2. Wait for the job `build`. If it fails, nothing was published. Repair the cause and start again.
+3. The run now waits for you. Press "Review deployments", tick the environments of stage 1, and press
+   "Approve and deploy". Only you should be able to do this.
+4. For the first release, add the next pending publishers now (see above). Then approve stage 2 in
+   the same way, and at the end stage 3. GitHub waits for up to 30 days.
+
+To stop, press "Reject". What was already uploaded stays, and does no harm: no package on PyPI is
+missing one that it needs.
+
+### 3. Check, and mark the commit
+
+1. On a computer without the repository, in a new folder:
+
+   ```sh
+   python -m venv trial
+   trial/bin/pip install ergodiac==0.0.1    # on Windows: trial\Scripts\pip
+   trial/bin/ergodiac --version             # on Windows: trial\Scripts\ergodiac
+   ```
+
+2. Read the six pages on PyPI, such as <https://pypi.org/project/ergodiac/>.
+3. On GitHub, make a release with the new tag `v0.0.1` on the commit that the workflow built, and
+   copy the text of the changelog into it.
+
+## When something goes wrong
+
+| What happened | What to do |
+|---|---|
+| An upload failed with `invalid-publisher` or `invalid-pending-publisher` | A name differs between PyPI and the workflow. Correct the publisher on PyPI, then press "Re-run failed jobs". This uses the same files, for up to 30 days |
+| "A pending trusted publisher matching this configuration has already been registered" | Two packages have the same environment name in the form. Each needs its own |
+| A re-run failed with "File already exists" | Part of the upload had already arrived. Do not work around it: release the next version |
+| A package is wrong | Release the next version with the repair, then *yank* the bad one |
+| A release has a security problem | The same, and quickly. Then publish a security advisory on GitHub (Security tab) |
+| Someone else could have published | Remove the publishers on PyPI (each project, "Manage", "Publishing"), change the password, then follow PyPI's page on [security alerts](https://docs.pypi.org/your-account/security-alerts/) |
+
+**To yank** a release: open `https://pypi.org/manage/project/NAME/releases/`, then Options, then
+Yank, and give the reason. `pip` then skips that version, unless someone asks for exactly that one.
+Do it for all six packages, and start with `ergodiac`. A yank can be taken back.
+
+**Do not delete** a release. It breaks the installation of everyone who asks for that version, and
+the number stays used.
+
+## What a version number promises
+
+- All packages have the same version and are released together, even if only one of them changed.
+  Each needs exactly its own version of the others, so an update never leaves a mixture.
+- **0.0.x promises nothing.** Any release may change names, formats and behaviour. The changelog says
+  what changed.
+- **0.x.y, from 0.1.0:** a change that can break a bot, a game or an organiser's program raises `x`.
+  Everything else raises `y`.
+- **From 1.0.0** we follow [Semantic Versioning](https://semver.org/): only a new first number may
+  break something.
+- The bot protocol, the replay format and the random numbers have version numbers of their own, in
+  `specs/`.
+- Only the latest release gets security repairs until 1.0 ([SECURITY.md](../SECURITY.md)).
+
+## Not verified
+
+This page was written on 2026-12-26 from the documentation of PyPI, PyPA and GitHub, before the
+first release. Correct it after the first one. These points were not tried:
+
+- The workflow has never run on GitHub. The commands of its `build` job were run by hand on Linux.
+- That a job without any permissions can check out this public repository. If it cannot, `build`
+  fails and nothing is published. Then give that job `contents: read`.
+- The names of buttons and fields on PyPI and GitHub may differ a little.
+- The limit of three pending publishers, and the need for different environments, are not in PyPI's
+  documentation. They were read in the
+  [source of PyPI](https://github.com/pypi/warehouse/blob/main/warehouse/accounts/views.py).
+- On 2026-12-26, PyPI had no page for any of the seven names. That does not prove that they can be
+  used: PyPI also refuses names that are too similar to another one, and shows no page for a project
+  without a release.
+- The size and time were measured on Linux with Python 3.12 only: `pip` downloads and installs
+  `ergodiac` with an empty cache in 16 to 21 seconds on a busy computer. It downloads about 5 MB and
+  takes 12 MB on the disk, most of it Pydantic. Nobody has tried it with `pip` on Windows or macOS.
