@@ -1,0 +1,157 @@
+# The supervisor
+
+The supervisor runs the bots of one match. It starts each program, carries lines to and from it, notes
+the time, keeps it within its limits and stops it. It reports **facts**. It never decides what a fact
+costs a player: [the rules for a match](../match/README.md) do. It does not read what is in a line.
+
+The key words "must" and "must not" are requirements. Every version of the supervisor, in any language,
+must pass the same tests.
+
+## Facts
+
+The match loop asks for the next fact about one bot, up to a deadline.
+
+| Fact | Meaning | It carries | The bot afterwards |
+|---|---|---|---|
+| `reply` | A whole line arrived by the deadline | The line, the time of arrival | Goes on |
+| `too_long` | A line has more bytes than allowed. Its bytes are thrown away, up to the next `\n` | The time at which the first byte too many was read | Goes on |
+| `timeout` | Nothing arrived by the deadline | The deadline | Goes on |
+| `exited` | The program ended, with any code, or closed its output | The code, if there is one | Is stopped |
+| `limit_exceeded` | The bot broke a [limit](#limits) | Which limit | Is stopped |
+| `not_started` | The system could not start the program | The reason, and whether the bot's own command or files are the cause | Never ran |
+| `supervisor_failed` | The supervisor or the machine failed | The reason, for the organiser | Is stopped |
+
+- The facts of one bot come in the order in which they happened. The lines that a bot wrote before it
+  ended come before `exited`.
+- The last four are final. Whoever asks again gets the same fact again.
+- `too_long` is reported at once, without waiting for the `\n`, and once for each line. The line counts
+  towards the limit on lines.
+- Half a line, without its `\n`, is not a `reply`. If the bot ends, it is thrown away.
+- A bot is the program that was started. When it ends, the bot has ended, and the supervisor ends its
+  children at once. The lines that are already in the pipe are reported first, and then `exited`. A
+  program that starts the real bot must therefore wait for it.
+- A child can escape that and hold the output open, so the supervisor must not wait for the output to
+  close.
+
+## The clock
+
+All times come from one clock that never goes backwards, in nanoseconds.
+
+| Question | Rule |
+|---|---|
+| When does the handshake start? | Just before the program is started. Each bot has its own start |
+| When does a move start? | Just before the first byte of the step's messages is written to any bot. It is one moment, and the same for every bot that is asked in the step |
+| When does it stop? | When the supervisor has read the `\n` of the line |
+| Who notes the time? | The part that reads the bot's output, at once. A busy match loop must not make a bot later |
+| What is in time? | A line whose time of arrival is at or before the deadline, even if the loop asks for it later |
+
+- Taking the time and adding the line to the queue must be one action, under one lock. Otherwise the
+  loop can find the queue empty at the deadline, although a line had arrived in time.
+- Writing must not hold up reading, another bot or the clock. A bot that never reads its input gets a
+  `timeout` at its deadline, also when the message is too large for the pipe.
+
+*Example.* Two bots are asked at 0 ms, with 200 ms each. The lines arrive at 150 ms and 190 ms. The loop
+is slow, and looks at the second bot only at 230 ms. The fact is still a `reply` at 190 ms.
+
+A match uses `wall_clock`. A match with `cpu_time` is refused, but the processor time that a bot used is
+recorded where the system reports it.
+
+## Pausing
+
+Unless the game has `background_thinking`, a bot runs only while the engine waits for it.
+
+- A bot is paused when it has sent `ready`, when its answer has ended a request, and at its deadline.
+- It goes on just before the clock of its next request starts, and when the match ends.
+- The supervisor must be able to end a paused bot, and must keep its other promises for it.
+- What the engine writes meanwhile waits until the bot goes on.
+
+The bot loses nothing, but it also gains nothing: work that is left for after the answer is done in the
+time of the next request. A bot that was late goes on in the middle of its old calculation.
+
+*Example.* Bot A answers at 20 ms, and the step waits for bot B until 150 ms. A is paused from 20 ms. If
+it is asked again at 151 ms, it goes on then, first reads the events that have been sent, and then the
+request.
+
+## Limits
+
+| Limit | Value | If it is broken |
+|---|---|---|
+| A line from a bot, with its `\n` | 65,536 bytes | `too_long` |
+| Lines from a bot in the whole match | 101 more than the requests that it was sent | `limit_exceeded` |
+| Bytes thrown away from lines that were too long, in the whole match | 1,048,576 | `limit_exceeded` |
+| Bytes that still wait for the bot when its time to answer is up | 8,388,608 | `limit_exceeded` |
+| Standard error kept for each bot | 1,048,576 bytes | The rest is thrown away. The bot goes on |
+| Memory of the bot and its children | A setting | `limit_exceeded` where the system reports it. Otherwise the program usually fails, and the fact is `exited` |
+| Processes of the bot | A setting | The bot cannot start more |
+
+A bot that is paused cannot read, so what waits for it is judged only at the end of a time in which it
+could.
+
+The limit on lines does not depend on how fast anyone reads. A limit on lines that *wait* would, because
+the loop reads while it waits for an answer.
+
+The supervisor's own memory must stay small whatever a bot writes. Standard error is never put into the
+replay. It is for the bot's author, and may hold anything. The caller gets it for every bot, also for
+one that did not start, because it says why.
+
+If the caller asks, the supervisor also keeps the lines that each bot was sent, one file for each bot.
+An author can then feed them to the bot again and look for a mistake. The lines hold the bot's seed, so
+only the organiser and that bot's author may see them.
+
+## Starting a bot
+
+- The bot runs in its own folder, with a new and short environment. Nothing from the runner's
+  environment is passed on except what is needed to find programs, and on Windows `SystemRoot` and
+  `SystemDrive`, without which many programs fail. Settings that limit numeric libraries to one thread
+  are added.
+- A command that starts with `python` or `python3` uses the Python that runs the match, on every system.
+  Any other program is found through `PATH`, or in the bot's folder if its name has a `/`.
+- The bot must be able to load other files from its own folder. For Python, this rules out `-I`.
+- The bot must inherit no open file or pipe of the runner or of another bot.
+- The seed must not be in the environment, the command line or a file.
+- Every bot is started from a thread that lives as long as the match. On Linux, a bot can be set to die
+  with its parent, and the system counts the end of the *thread* that started it.
+
+## Stopping a bot
+
+1. Close its input. The `end` message, if there is one, has been written before that.
+2. Wait up to 1,000 ms for it to exit. All the bots of a match share this time.
+3. End it by force, with all its children. This step is also done if the bot exited by itself, because
+   it may have left children.
+
+A bot that broke a limit, sent `error` or did not start is ended by force at once. When the match is
+over, no process of any bot may be left, except where the table below says so. This must also hold if
+the match fails.
+
+## What each system enforces
+
+The supervisor must report which of these hold in this match, from a test and not from the name of the
+system. The replay's header records it.
+
+| | Linux with the fence | Linux without it | Windows | macOS |
+|---|---|---|---|---|
+| Time, lines and bytes | Yes | Yes | Yes | Yes |
+| All children end with the bot | Yes | Not one that leaves its process group | Yes, by a job object | Not one that leaves its process group |
+| The bots end if the runner is killed | Yes | No | Yes | No |
+| Limit on memory | Yes, with children | For each process | Yes, with children | No |
+| Paused with all its children | Yes | Not one that leaves its process group | Only the bot itself | Not one that leaves its process group |
+| Limit on processes | Yes | No | Yes | No |
+| The runner's memory, with the seed, cannot be read | Yes | **No** | **No** | **No** |
+| Other files, such as the replay and other bots, cannot be read | Yes | **No** | **No** | **No** |
+| No network | Yes | No | No | No |
+| A processor core for each bot | Yes | If asked for | No | No |
+
+- **A ranked match needs every row**, so it runs only on Linux with the fence. The supervisor
+  must try each protection before the match, and refuse with the reason if one does not hold.
+- Any other match may run without the fence. The organiser must be told in plain words that the bots
+  can read their files and the seed.
+- The fence shows a bot only its own folder, the folders of its language, and a private temporary
+  folder. The list is a setting.
+- The fence does not stop two bots that work together from signalling each other, such as by a lock on a file
+  that both can read, or by how busy they keep the computer.
+- Two threads of one processor core count as one core. If matches run side by side, the organiser must
+  give each of them other cores.
+- If something around the bot fails, such as the fence, the fact is `not_started`, and the bot is not the
+  cause.
+- The fence must also hide the services of the system. Otherwise a bot can ask one of them to start a
+  program outside it.

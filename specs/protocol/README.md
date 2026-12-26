@@ -18,9 +18,9 @@ standard output.
 - Each message is one JSON object on one line, in UTF-8 without a byte order mark, ending in `\n`.
   `\r\n` is accepted.
 - A line from the engine has at most 1,048,576 bytes, including its ending.
-- A line from a bot has at most 65,536 bytes, including its ending, unless the competition says
-  otherwise. It has at most 10,000 values, which the engine checks by counting the characters `,`,
-  `[` and `{`, including those inside strings.
+- A line from a bot has at most 65,536 bytes, including its ending. It has at most 10,000 values,
+  which the engine checks by counting the characters `,`, `[` and `{`, including those inside
+  strings. A competition that sets other limits must tell the authors of the bots.
 - `type` names the message. `kind` names an action or an event.
 - Times are in milliseconds, in fields that end in `_ms`.
 - Standard error is for the bot's own logs. The engine never reads it as messages.
@@ -65,7 +65,7 @@ engine                              bot
 
 The bot runs for the whole match, so it can load a model once and remember what it has seen. It must
 write only in answer to `hello` and `act`, except that it may send `error` at any time. If its input
-closes, the match is over for it and it must exit.
+closes, the match is over for it and it must exit, even if no `end` came.
 
 ## Messages from the engine
 
@@ -75,13 +75,16 @@ closes, the match is over for it and it must exit.
 |---|---|---|
 | `protocol` | integer | The protocol version. A bot that does not know it answers with `error`. |
 | `match_id` | string | The match's identifier. |
-| `game` | object | `name` and `version`, which are strings, and `rules_version`, an integer that goes up when the rules change. |
+| `game` | object | `name` and `version`, which are strings, and `rules_version`, an integer that goes up when the rules change. `version` is the version of the game's code, as the organiser gives it. |
 | `seat` | integer | This bot's player number, from 0. |
 | `players` | integer | The number of players. |
 | `seed` | string | This bot's own seed: 64 lower-case hexadecimal digits. |
 | `config` | object | The game's settings. |
 | `clock` | object | The time limits. See [Time](#time). |
 | `observation` | string | `complete` or `recent`. |
+| `paused` | boolean, optional | Whether the bot is stopped while it is not being asked. See [Time](#time). |
+| `max_steps` | integer, optional | Play stops after this many steps, and the position is scored as it stands. |
+| `higher_score_wins` | boolean, optional | Whether a higher score is better. |
 
 ```json
 {"type":"hello","protocol":1,"match_id":"example-1","game":{"name":"high_bid","version":"0.1.0","rules_version":1},"seat":0,"players":2,"seed":"8c1f0e6b5d2a49733b90c4de17fa8265049be3d1c7a65f2810d4b39e6c7f5a12","config":{"rounds":3},"clock":{"mode":"wall_clock","handshake_ms":5000,"per_move_ms":200,"bank_ms":2000},"observation":"recent"}
@@ -90,10 +93,12 @@ closes, the match is over for it and it must exit.
 A bot that takes its random choices from `seed` is easier to debug, because it plays the same way
 again. The seed says nothing about the game's hidden information or the other bots' seeds.
 
-`observation` says what a bot must remember:
+`observation` says whether the bot is told what happens in the game. The organiser chooses it, and
+`recent` is usual. In both cases every `act` holds what the player needs in order to act.
 
-- `complete`: every `act` repeats everything the player may know, so the game sends no events.
-- `recent`: the engine sends `event` messages with what happened since the player's last request.
+- `complete`: the engine sends none of the game's events.
+- `recent`: the engine also sends an `event` message after each step in which something happened that
+  the player may know.
 
 Notices from the engine, whose kinds start with `ergodiac.`, are sent as `event` messages in both
 cases. The bot must remember what it needs from them.
@@ -102,13 +107,13 @@ cases. The bot must remember what it needs from them.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `id` | integer | The request's number. It increases within the match. |
+| `id` | integer | The request's number. It goes up with each request to this bot. It counts only this bot's requests, so it says nothing about the other players. |
 | `step` | integer | The step of the match, from 0. |
 | `phase` | string | The game's name for this part of the turn. |
 | `observation` | object | What the player sees. The game documents it. |
 | `legal` | list | The actions that are legal now. It is never empty. |
 | `time_ms` | integer | The allowance for this move. |
-| `bank_ms` | integer | What is left in the bank. |
+| `bank_ms` | integer | What is left in the bank, rounded down. |
 
 ```json
 {"type":"act","id":1,"step":0,"phase":"bid","observation":{"round":1,"hand":[3,7,9],"coins":5},"legal":[{"kind":"pass"},{"kind":"bid","fields":{"amount":{"min":1,"max":5},"card":{"options":[3,7,9]}}}],"time_ms":200,"bank_ms":2000}
@@ -141,8 +146,13 @@ and choose another. A new kind of rule is announced by a new `protocol` number.
 {"type":"event","events":[{"kind":"revealed","payload":{"bids":[2,1],"winner":0}}]}
 ```
 
-The bot must not answer. The game documents its kinds. Kinds that start with `ergodiac.` come from
-the engine:
+The bot must not answer. The game documents its kinds. Where a payload holds something that this
+player may not see, it has `{"$redacted": true}` in its place.
+
+Events are sent when the step is over, also to a player who is not asked next or who is out of the
+game. The last ones come just before `end`. Several `event` messages can follow each other.
+
+Kinds that start with `ergodiac.` come from the engine:
 
 | Kind | Payload |
 |---|---|
@@ -164,10 +174,13 @@ after a timeout, and whether `observation` is `complete` or `recent`.
 {"type":"end","score":2.0,"rank":1,"reason":"rounds_played","forfeited":false}
 ```
 
-The bot must exit without answering. The engine stops a bot that does not.
+The bot must exit without answering. The engine stops a bot that is still running after 1,000 ms.
+That is not a failure.
 
-A player who is out of the game early gets `end` only when the match ends. Until then its bot waits,
-and gets no more requests.
+A player who is out of the game early gets `end` only when the match ends. Until then its bot waits.
+It gets no more requests, but it still gets events.
+
+A match that is called off has no scores, so no `end` is sent. The bot's input closes.
 
 ## Messages from the bot
 
@@ -182,6 +195,9 @@ characters, which could otherwise change what a terminal displays.
 | `sdk` | string or null, optional | The library that the bot uses, up to 64 characters. |
 
 `null` means the same as leaving the field out: not given.
+
+Before `ready`, the engine ignores every line that is not `ready` or `error`, such as the greeting of
+a library. They count towards the [limit on lines](#failures).
 
 ```json
 {"type":"ready","name":"careful","sdk":"python/0.1.0"}
@@ -226,13 +242,24 @@ bank, which is never refilled. A move is late when both are used up.
 
 With 200 ms for each move and 2,000 ms in the bank, a move that takes 350 ms leaves 1,850 ms.
 
-The engine measures the time, so it includes the time to deliver the messages. Leave a margin.
+- The handshake starts just before the engine starts the program.
+- A move starts just before the engine begins to write the messages of the step. It is the same
+  moment for every bot that is asked in the step.
+- Both end when the engine has read the `\n` of the bot's line.
+
+So the time includes the delivery of the messages. Leave a margin. A bot that is still busy with an
+earlier request loses that time as well.
+
+A bot is paused while it is not being asked: from its answer, or from the end of its time, until its next
+request. So it cannot think while the others play, and it must finish its work before it answers. What it
+leaves for later is done in the time of its next request. A game can allow bots to think all the time.
+`paused` in `hello` says which holds in this match.
 
 ## Simultaneous moves
 
-Several players can have a request in the same `step`. The engine then sends every `act` of the step
-before it reads any reply. It shows no reply to anyone until each one is in or late. Answering first
-gives no advantage and reveals nothing.
+Several players can have a request in the same `step`. The engine then starts their clocks at the same
+moment, and does not wait for one bot before it writes to the next. It shows no reply to anyone until
+each one is in or late. Answering first gives no advantage and reveals nothing.
 
 ## Failures
 
@@ -242,20 +269,29 @@ gives no advantage and reveals nothing.
 | `invalid` | The action is not one that `legal` allows. |
 | `protocol` | The bot sent a line that is not a valid message, or a message that was not asked for. |
 | `crash` | The program exited during the match, or sent `error`. |
-| `limit_exceeded` | The bot used more memory or another resource than it was allowed. |
+| `limit_exceeded` | The bot used more memory or another resource than it was allowed, or wrote too much. |
 
+- If a bot is not `ready` in time, or exits before that, the match is called off and the failure counts
+  against that bot.
 - There is no second chance after an illegal reply, even if time is left.
-- An `action` with the `id` of an earlier request is dropped, and the engine keeps waiting. It is
-  usually a late answer.
-- A second reply to the current `id` is a message that was not asked for, so it is a `protocol`
-  failure.
+- An `action` with the `id` of an earlier request to this bot is dropped, and is not a failure. It is
+  a late answer, or a second answer to a request that has been answered. An answer that arrives before
+  its request was sent is accepted.
+- A bad line is one that is not a valid message, or a message that was not asked for. It makes the
+  request a `protocol` failure, and the engine does not use the bot's answer.
+- **The answer ends the request, and the bad line does not.** After a bad line the engine still waits
+  for the answer or the end of the time. However many bad lines come before the answer, the request
+  fails once.
+- A bad line that comes when the bot is not being asked counts for its next request.
+- A bot may write 101 lines more than the requests that it has had. After that it is stopped, with
+  `limit_exceeded`. Dropped and ignored lines count.
 - After a `protocol` failure the match goes on for that bot, unless the game or the competition
   removes it.
 - The game's own rules decide the consequence, such as a default action or a forfeit. If they do not
-  say, the competition's settings decide.
+  say, the competition's settings decide. [The rules for a match](../match/README.md) give the usual
+  ones, and say which timeouts count.
 
-A line that is not a valid message has one of these codes, with a reason that the bot's author can be
-shown:
+A bad line has one of these codes, with a reason that the bot's author can be shown:
 
 | Code | The line |
 |---|---|
@@ -267,6 +303,7 @@ shown:
 | `bad_text` | has half of a surrogate pair. |
 | `too_deep` | is nested too deeply. |
 | `not_a_message` | is JSON, but not a message from this document. |
+| `not_asked_for` | is a message from this document that the engine did not ask for. |
 
 If several apply, the engine reports any one of them.
 
@@ -283,8 +320,8 @@ A bot must also accept new values in strings such as `phase` and `reason`.
 
 ## Keep standard output clean
 
-Every line on standard output is read as a message, so one forgotten debugging `print` is a
-`protocol` failure.
+Every line on standard output is read as a message, so after `ready` one forgotten debugging `print` is
+a `protocol` failure.
 
 - Write logs to standard error.
 - At the start, keep a private handle to standard output for messages, and point the usual one at
