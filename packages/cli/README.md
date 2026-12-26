@@ -7,6 +7,8 @@ ergodiac games                              # the installed games, and the rules
 ergodiac new mybot --game take_stones       # a bot that already plays
 ergodiac match take_stones mybot            # a match against the random bot
 ergodiac match take_stones mybot --matches 20     # who is better?
+ergodiac replay matches/0001                # what happened, step by step
+ergodiac check mygame.py:MyGame             # look for mistakes in a game of your own
 ```
 
 A bot is a folder with a `bot.py`, or one `.py` file. A game is a name, or a place such as

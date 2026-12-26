@@ -88,6 +88,17 @@ python bot.py < bot0.jsonl
 A bot that uses `ergodiac.sdk` also takes the file as an argument: `python bot.py bot0.jsonl`. The keyboard is
 then free for `breakpoint()`.
 
+## Look at a replay
+
+```sh
+ergodiac replay match.jsonl
+ergodiac replay match.jsonl --player 0
+```
+
+This shows every step as text: who acted, what they did, what went wrong and what changed. The end gives
+the scores and the reason. `--player 0` leaves out what player 0 could not see. `--full` shows the whole
+state in every step. It works for every game, and for a match that is still running.
+
 ## Was the replay changed?
 
 `play_again` plays the match again from the replay, without the bots, and compares every step.
