@@ -6,7 +6,7 @@ import time
 from collections import deque
 from collections.abc import Sequence
 from contextlib import nullcontext
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from os import read
 from pathlib import Path
 from queue import SimpleQueue
@@ -89,6 +89,7 @@ class _ProcessBot:
         self._to_write: SimpleQueue[bytes | None] = SimpleQueue()
         self._log = bytearray()
         self._drained = threading.Event()
+        self._log_ended = threading.Event()
         self._gone = threading.Event()
         self._threads: list[threading.Thread] = []
         self.started = time.perf_counter_ns()
@@ -185,10 +186,10 @@ class _ProcessBot:
 
     # The threads.
 
-    def _finish(self, kind: FactKind, at: int, detail: str) -> None:
+    def _finish(self, kind: FactKind, at: int, detail: str, *, by_bot: bool = True) -> None:
         """Set the last fact, unless there is one. The caller holds the condition."""
         if self._final is None:
-            self._final = Fact(kind, at, detail=detail)
+            self._final = Fact(kind, at, detail=detail, by_bot=by_bot)
             self._changes.notify()
 
     def _add(self, kind: FactKind, line: bytes = b"") -> None:
@@ -271,6 +272,7 @@ class _ProcessBot:
             while chunk := read(pipe.fileno(), _CHUNK):
                 with self._changes.condition:
                     self._log += chunk[: MAX_LOG - len(self._log)]
+        self._log_ended.set()
 
     def _await_end(self, launched: Launched) -> None:
         code = launched.process.wait()
@@ -278,13 +280,20 @@ class _ProcessBot:
         launched.end()  # Its children.
         # The lines that are already in the pipe come first.
         _ = self._drained.wait(_PATIENCE)
-        limit = launched.broken_limit()
+        _ = self._log_ended.wait(_PATIENCE)
+        try:
+            limit = launched.broken_limit()
+            failure = None if limit else launched.not_started(self.take_log())
+        except OSError as error:
+            limit, failure = None, (str(error), False)
         with self._changes.condition:
             at = self._ending or time.perf_counter_ns()
-            if limit is None:
-                self._finish("exited", at, f"it ended with code {code}")
-            else:
+            if limit is not None:
                 self._finish("limit_exceeded", at, limit)
+            elif failure is not None:
+                self._finish("not_started", at, failure[0], by_bot=failure[1])
+            else:
+                self._finish("exited", at, f"it ended with code {code}")
         self._to_write.put(None)
         self._gone.set()
 
@@ -324,14 +333,20 @@ class ProcessSupervisor:
     @property
     def protections(self) -> Protections:
         """What holds in this match. See `Supervisor`."""
-        return self._launcher.protections
+        holds, limits = self._launcher.protections, self._limits
+        return replace(
+            holds,
+            memory=holds.memory and limits.memory_bytes is not None,
+            processes=holds.processes and limits.processes is not None,
+            own_core=holds.own_core and len(self._programs) <= self._launcher.cores,
+        )
 
     @property
     def report(self) -> JsonObject:
         """How the bots are run. See `Supervisor`."""
         return {
             "launcher": self._launcher.name,
-            "protections": asdict(self._launcher.protections),
+            "protections": asdict(self.protections),
             "limits": asdict(self._limits),
         }
 

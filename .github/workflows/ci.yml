@@ -29,6 +29,9 @@ jobs:
         include:
           - os: ubuntu-latest
             python: "3.15"
+          # The fence for bots has other system calls on ARM.
+          - os: ubuntu-24.04-arm
+            python: "3.12"
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -39,6 +42,13 @@ jobs:
         with:
           version: "0.14.0"
           python-version: ${{ matrix.python }}
+      # The variable makes the tests of the fence fail, and not skip, if there is none. Ubuntu 24.04
+      # does not let a user's program make a fence unless it is told to.
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y -q bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          echo "ERGODIAC_NEEDS_FENCE=1" >> "$GITHUB_ENV"
       - run: sh scripts/check.sh python
         shell: bash
       # In the same job, because macOS runners are scarce. Linux has its own job, with Rust.
