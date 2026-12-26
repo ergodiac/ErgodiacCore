@@ -40,7 +40,7 @@ class Request:
     rng: Random = field(default_factory=Random, repr=False)
 
     def random_action(self) -> dict[str, Any]:
-        """Choose a legal move at random.
+        """Choose a legal move at random. It is always short enough to be sent.
 
         A game can allow a kind of move without listing its choices. Such an entry of `legal` has
         `"free": true` and is never chosen. If there are no others, you get `default`.
@@ -86,6 +86,9 @@ class Bot:
 
     def events(self, events: list[dict[str, Any]]) -> None:
         """Learn what happened. This is called between the moves, and takes time from the next one.
+
+        You get only the events of the game. What the engine itself says, such as that your move was
+        illegal, goes to the log.
 
         Args:
             events: What happened, in order. Each has a `kind` and a `payload`.

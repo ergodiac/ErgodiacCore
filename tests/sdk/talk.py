@@ -109,12 +109,12 @@ class Talk:
         return [(m.get("id"), m["message"]) for m in self.messages if m["type"] == "error"]
 
 
-def start(folder: Path, source: str, *arguments: str, **options: Any):
-    """Run a bot program until it ends."""
+def start(folder: Path, source: str, *arguments: str, python: tuple[str, ...] = (), **options: Any):
+    """Run a bot program until it ends. What `python` holds comes before the name of the file."""
     (folder / "bot.py").write_text(source, encoding="utf-8")
     kept = {name: value for name, value in os.environ.items() if not name.startswith("PYTHON")}
     return subprocess.run(
-        [sys.executable, "bot.py", *arguments],
+        [sys.executable, *python, "bot.py", *arguments],
         cwd=folder,
         env=kept | options.pop("env", {}),
         capture_output=True,

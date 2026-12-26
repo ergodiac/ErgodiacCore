@@ -1,19 +1,62 @@
 """Turns what `act` returned into data that can be sent, or explains why it cannot."""
 
+import json
 import math
 from operator import index
 from typing import Any, Final, SupportsIndex, cast
 
-__all__ = ["MoveError", "clean_move"]
+from ergodiac.sdk.errors import MoveError, describe
+
+__all__ = ["action_line", "clean_move", "fits"]
 
 # The protocol allows no larger integers, because many languages would change them.
 _MAX_INTEGER: Final = 2**53 - 1
 # The protocol allows 32 levels, and the message around the move is the first.
 _MAX_DEPTH: Final = 31
+# The longest line that the engine reads, with its end, and the most `,`, `[` and `{` in it.
+_MAX_BYTES: Final = 65_536
+_MAX_VALUES: Final = 10_000
+_LARGEST_ID: Final = _MAX_INTEGER
 
 
-class MoveError(Exception):
-    """What `act` returned is not a move. The text explains it to the bot's author."""
+def _line(number: int, move: dict[str, Any]) -> bytes:
+    message = {"type": "action", "id": number, "action": move}
+    return json.dumps(message, separators=(",", ":"), allow_nan=False).encode() + b"\n"
+
+
+def _values(line: bytes) -> int:
+    return sum(map(line.count, (b",", b"[", b"{")))
+
+
+def fits(move: dict[str, Any]) -> bool:
+    """Say whether a move is short enough for the engine, whatever the number of its request."""
+    line = _line(_LARGEST_ID, move)
+    return len(line) <= _MAX_BYTES and _values(line) <= _MAX_VALUES
+
+
+def action_line(number: int, move: object) -> bytes:
+    """Write the answer to a request.
+
+    The engine would refuse a longer line, and still wait for an answer until the time is up.
+
+    Args:
+        number: The number of the request.
+        move: What `act` returned.
+
+    Returns:
+        The line.
+
+    Raises:
+        MoveError: If the move cannot be sent.
+    """
+    line = _line(number, clean_move(move))
+    if len(line) > _MAX_BYTES:
+        message = f"the move is too long: {len(line)} bytes, and {_MAX_BYTES} are allowed"
+        raise MoveError(message)
+    if (values := _values(line)) > _MAX_VALUES:
+        message = f"the move has too many values: {values}, and {_MAX_VALUES} are allowed"
+        raise MoveError(message)
+    return line
 
 
 def clean_move(move: object) -> dict[str, Any]:
@@ -35,18 +78,13 @@ def clean_move(move: object) -> dict[str, Any]:
         message = "act() returned None. Is a `return` missing?"
         raise MoveError(message)
     if not isinstance(move, dict):
-        message = f'act() returned {_name(move)}. A move is a dict, such as {{"kind": "pass"}}'
+        message = f'act() returned {describe(move)}. A move is a dict, such as {{"kind": "pass"}}'
         raise MoveError(message)
     cleaned = _clean(cast("object", move), "move", 1)
     if not isinstance(cleaned.get("kind"), str):
         message = 'the move needs a "kind", such as {"kind": "pass"}'
         raise MoveError(message)
     return cleaned
-
-
-def _name(value: object) -> str:
-    name = type(value).__name__
-    return f"{'an' if name[0].lower() in 'aeio' else 'a'} {name}"
 
 
 def _clean(value: object, place: str, depth: int) -> Any:  # noqa: ANN401  # reason: any JSON value
@@ -75,7 +113,7 @@ def _compound(value: object, place: str, depth: int) -> Any:  # noqa: ANN401  # 
     if isinstance(value, SupportsIndex):
         return _number(index(value), place)
     advice = " Use a list." if isinstance(value, set | frozenset) else ""
-    message = f"{place} is {_name(cast('object', value))}, which cannot be sent.{advice}"
+    message = f"{place} is {describe(cast('object', value))}, which cannot be sent.{advice}"
     raise MoveError(message)
 
 
@@ -85,7 +123,11 @@ def _dict(value: dict[object, object], place: str, depth: int) -> dict[str, Any]
         if not isinstance(key, str):
             message = f"{place} has the key {key!r}, which is not text"
             raise MoveError(message)
-        cleaned[_text(key, place)] = _clean(item, f'{place}["{key}"]', depth + 1)
+        name = _text(key, place)
+        if name.startswith("$"):
+            message = f'{place} has the key "{name}". Keys that start with $ are reserved'
+            raise MoveError(message)
+        cleaned[name] = _clean(item, f'{place}["{name}"]', depth + 1)
     return cleaned
 
 
@@ -95,11 +137,11 @@ def _text(value: str, place: str) -> str:
     except UnicodeEncodeError:
         message = f"{place} has half of a surrogate pair, which is not a character"
         raise MoveError(message) from None
-    return value
+    return str.__str__(value)  # Ordinary text, also if the value is of a class of its own.
 
 
 def _number(value: float, place: str) -> int | float:
-    if not math.isfinite(value):
+    if not isinstance(value, int) and not math.isfinite(value):
         message = f"{place} is {value}, which cannot be sent"
         raise MoveError(message)
     if isinstance(value, int) or (value.is_integer() and abs(value) <= _MAX_INTEGER):
