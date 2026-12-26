@@ -6,7 +6,7 @@ import sys
 from contextlib import ExitStack
 from functools import cache
 from pathlib import Path, PurePosixPath
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, gettempdir
 from typing import Annotated, Literal
 from uuid import uuid4
 
@@ -24,8 +24,10 @@ from ergodiac.engine.supervisor import (
     JobLauncher,
     Launcher,
     Limits,
+    Packages,
     PlainLauncher,
     ProcessSupervisor,
+    read_packages,
 )
 
 __all__ = ["BotEntry", "MatchRequest", "best_launcher", "run_match"]
@@ -58,6 +60,8 @@ class MatchRequest(InputModel):
             holds, and each bot sees only the files that count towards its version.
         memory_mb: The most memory for each bot, in units of 1,048,576 bytes, or None for no limit.
         processes: The most processes and threads for each bot, or None for no limit.
+        packages: A folder of installed packages that every bot may import, or None for only what
+            comes with Python. The replay names them.
         observation: `recent` sends the game's events to the bots, and `complete` sends none.
         failures: The counted failure that makes a player forfeit.
         missed_in_a_row: So many requests in a row without an answer in time are a forfeit.
@@ -72,6 +76,7 @@ class MatchRequest(InputModel):
     ranked: bool = False
     memory_mb: Annotated[int, Field(ge=16)] | None = 512
     processes: Annotated[int, Field(ge=1)] | None = 32
+    packages: Path | None = None
     observation: Literal["recent", "complete"] = "recent"
     failures: Annotated[int, Field(ge=1)] = 3
     missed_in_a_row: Annotated[int, Field(ge=1)] = 10
@@ -116,6 +121,16 @@ def _copy(bot: BotEntry, target: Path) -> Path:
     return target
 
 
+def _packages(folder: Path, *others: Path) -> Packages:
+    """Check the folder of packages. Every bot can read all of it."""
+    whole = folder.resolve()
+    for other in (Path.home(), Path(gettempdir()), *others):
+        if other.resolve().is_relative_to(whole):
+            message = f"the folder of packages must not hold {other}, because bots can read it"
+            raise ValueError(message)
+    return read_packages(folder)
+
+
 def run_match(
     request: MatchRequest,
     game: Host,
@@ -142,13 +157,17 @@ def run_match(
         The result. A match that is void has no scores. Its notes say why.
 
     Raises:
-        ValueError: If the settings do not fit the game, the files of a bot cannot be used, or a
-            ranked match lacks a protection.
+        ValueError: If the settings do not fit the game, the files of a bot or the packages cannot
+            be used, or a ranked match lacks a protection.
         OSError: If a file cannot be read or written.
     """
     launcher = launcher or best_launcher()
     with ExitStack() as after:
         folders = [bot.folder.absolute() for bot in request.bots]
+        packages = None
+        if request.packages is not None:
+            private = [replay] if author_files is None else [replay, author_files]
+            packages = _packages(request.packages, *folders, *private)
         if request.ranked:
             copies = after.enter_context(TemporaryDirectory(prefix="ergodiac-bots-"))
             folders = [
@@ -178,6 +197,7 @@ def run_match(
             launcher,
             Limits(memory_bytes=memory, processes=request.processes),
             copies=author_files,
+            packages=packages,
         )
         file = after.enter_context(replay.open("xb"))
         try:

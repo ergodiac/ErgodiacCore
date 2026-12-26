@@ -112,6 +112,41 @@ only the organiser and that bot's author may see them.
 - Every bot is started from a thread that lives as long as the match. On Linux, a bot can be set to die
   with its parent, and the system counts the end of the *thread* that started it.
 
+## The packages of an event
+
+An organiser can offer every bot of a match the same folder of installed Python packages. Only the
+organiser names it, never a bot.
+
+- It is on the import path of Python, after the bot's own folder. `.pth` files in it do nothing.
+- Behind the fence every bot sees it at `/packages`, and none can change anything in it. No other setting
+  may show something at that place.
+- Without the fence nothing stops a bot from changing it, and a bot also finds the packages that are
+  installed for the Python that runs the match.
+- The match must be refused before it starts if the folder holds
+  - at its top, a module with the name of one of Python's own, or `sitecustomize` or `usercustomize`,
+  - anywhere, something that is neither a file nor a folder, such as a link, a pipe or a socket, or a name
+    that is not UTF-8,
+  - the user's home folder, the system's folder for temporary files, the folder of a bot, the replay or the
+    files for the authors.
+- So must a match whose path to the folder holds the character that separates the parts of the import path:
+  `:`, or `;` on Windows.
+
+The supervisor's report, which goes into the header of the replay, then has `packages`, an object with
+
+| Field | Value |
+|---|---|
+| `names` | What the `.dist-info` folders at the top say is installed, sorted, such as `["numpy==2.5.5"]` |
+| `hash` | SHA-256 over one line for each file, in the order of the bytes of its path: the path from the folder, with `/` between the parts, a zero byte, the SHA-256 of the file in lower-case hexadecimal, and `\n` |
+
+These files do not count for the hash, because they differ from one computer to another: everything in a
+folder called `__pycache__`, and at the top everything in `bin`, `Scripts` and `.dist-info` folders and
+every name that starts with `.`. Whoever installs the same versions for the same kind of computer and
+Python can so compare the hash.
+
+Python runs the compiled files in `__pycache__` in place of the others, and does not notice if somebody has
+changed them. The hash does not show it either. So a folder that bots have used without the fence must not
+be used for a ranked match. The supervisor cannot find that out.
+
 ## Stopping a bot
 
 1. Close its input. The `end` message, if there is one, has been written before that.
@@ -145,8 +180,8 @@ system. The replay's header records it.
   must try each protection before the match, and refuse with the reason if one does not hold.
 - Any other match may run without the fence. The organiser must be told in plain words that the bots
   can read their files and the seed.
-- The fence shows a bot only its own folder, the folders of its language, and a private temporary
-  folder. The list is a setting.
+- The fence shows a bot only its own folder, the folders of its language, [the packages of the
+  event](#the-packages-of-an-event), and a private temporary folder. The list is a setting.
 - The fence does not stop two bots that work together from signalling each other, such as by a lock on a file
   that both can read, or by how busy they keep the computer.
 - A bot belongs to the user who owns the files that it is shown, and may share them with other bots. So the

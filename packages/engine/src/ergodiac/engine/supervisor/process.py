@@ -22,6 +22,7 @@ from ergodiac.engine.supervisor.launch import (
     Protections,
     is_own_fault,
 )
+from ergodiac.engine.supervisor.packages import Packages
 
 __all__ = [
     "EXTRA_LINES",
@@ -313,6 +314,7 @@ class ProcessSupervisor:
         limits: Limits | None = None,
         *,
         copies: Path | None = None,
+        packages: Packages | None = None,
     ) -> None:
         """Prepare to run some bots.
 
@@ -322,8 +324,11 @@ class ProcessSupervisor:
             limits: What each may use.
             copies: An empty folder for what each bot is sent, such as `bot0.jsonl`. An author can
                 feed it to the bot again. It holds the bot's seed, so it is for nobody else.
+            packages: What every bot may import, besides what comes with Python.
         """
-        self._programs = tuple(programs)
+        self._packages = packages
+        shown = None if packages is None else packages.folder
+        self._programs = tuple(replace(program, packages=shown) for program in programs)
         self._launcher = launcher
         self._limits = limits or Limits()
         self._copies = copies
@@ -344,11 +349,14 @@ class ProcessSupervisor:
     @property
     def report(self) -> JsonObject:
         """How the bots are run. See `Supervisor`."""
-        return {
+        report: JsonObject = {
             "launcher": self._launcher.name,
             "protections": asdict(self.protections),
             "limits": asdict(self._limits),
         }
+        if self._packages is not None:
+            report["packages"] = self._packages.report
+        return report
 
     def start(self) -> Sequence[_ProcessBot]:
         """Start every bot. See `Supervisor`."""

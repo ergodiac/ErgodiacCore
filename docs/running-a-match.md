@@ -39,6 +39,7 @@ They are all in `MatchRequest`. These matter most:
 | `memory_mb` | 512 | The most memory for each bot |
 | `processes` | 32 | The most processes and threads for each bot |
 | `failures` | 3 | A bot that fails this often forfeits, unless the game has a rule of its own |
+| `packages` | `None` | A folder of Python packages for the bots. [See below](#packages-for-the-bots) |
 | `ranked` | `False` | Whether the match counts. It is then refused unless the bots are fenced in |
 
 A match has no result if a bot does not start, or if the game fails. `report.result.faults` says which
@@ -48,7 +49,7 @@ player was at fault, if any. [The rules for a match](../specs/match/README.md) g
 
 | Your computer | What holds |
 |---|---|
-| Linux with `bwrap` and `systemd` | Bots are fenced in. A bot sees its own folder and Python, and has no network |
+| Linux with `bwrap` and `systemd` | Bots are fenced in. A bot sees its own folder, Python and the packages that you offer, and has no network |
 | Any other | **Bots can read your files, and the secret seed of the match.** Only run bots you trust |
 
 The first match tries out whether the fence holds, which takes about a second. If something does not
@@ -61,9 +62,44 @@ files that count towards its version. Names that start with `.` and folders call
 The fence separates bots from your files. It does not replace a separate computer for the bots of
 strangers: they still share the computer's kernel.
 
-Behind the fence, a bot has the standard library of Python only. To offer more, pass
-`launcher=Fence(shown={"/packages": Path("...")})`, from `ergodiac.engine.supervisor`. Bots find the packages after
-`sys.path.append("/packages")`.
+## Packages for the bots
+
+Behind the fence, a bot has only the standard library of Python. To offer more, install it once into a
+folder, with the environment that runs the matches:
+
+```sh
+uv pip install --target packages --compile-bytecode --link-mode copy numpy==2.5.5
+```
+
+Then set `packages=Path("packages")` in `MatchRequest`. Every bot of the match can `import numpy`, and none
+can change the folder. The replay names the packages and their versions, with a hash of their files, so tell
+participants the same versions. With NumPy, the usual limits are enough.
+
+Bots that use `ergodiac.sdk` need it in the folder as well. It is not published yet, so install it from
+your copy of this repository:
+
+```sh
+uv pip install --target packages --compile-bytecode --link-mode copy path/to/ErgodiacCore/packages/sdk
+rm packages/*.dist-info/direct_url.json
+```
+
+The second line removes a file with the full path of your copy, which every bot could read.
+
+- **Do not leave out `--compile-bytecode`.** Bots cannot store the compiled files themselves, so each of them
+  would compile everything again at every start. NumPy then took 0.22 s to import instead of 0.07 s.
+- A bot can read everything in the folder. Some files hold the path of the folder and of your Python, so
+  make it in a place whose name gives nothing away.
+- `--link-mode copy` gives the folder files of its own. Otherwise uv may link them to its cache, and a change
+  in one place is then a change in both.
+- Install into a new folder for each event, and do not change it while matches run. **Do not use a folder for
+  ranked matches after bots have used it without the fence.** They could have changed the compiled files,
+  which the hash leaves out.
+- A match is refused if the folder holds a link, or a module named like one of Python's own, such as
+  `random.py`: every bot would get that one instead. Packages that need a `.pth` file, such as those
+  installed with `--editable`, do not work.
+
+Without the fence, bots find the same packages. They also find everything else that is installed for your
+Python, and could change the folder. A bot that works there may therefore lack a package behind the fence.
 
 ## Matches side by side
 
@@ -87,6 +123,9 @@ python bot.py < bot0.jsonl
 
 If the bot uses `ergodiac.sdk`, `python -m ergodiac.sdk bot.py bot0.jsonl` does the same without a time limit. The
 keyboard is then free for `breakpoint()`.
+
+If the match offered packages, they need the same versions, and `PYTHONPATH=packages` in front of the
+command, or an environment that has them.
 
 ## Look at a replay
 
@@ -112,6 +151,10 @@ with Path("match.jsonl").open("rb") as file:
 difference = play_again(replay, connect(TakeStones, {"stones": 21}))
 print(difference or "Every step is the same.")
 ```
+
+This checks the game and not the bots, so it does not look at the packages. To compare those, install the
+same versions again, and compare the hash of `read_packages`, from `ergodiac.engine.supervisor`, with the one
+in the replay.
 
 The replay holds the seed and everything hidden. Do not publish it while the seed or a player's hidden
 cards still matter.
