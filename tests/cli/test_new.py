@@ -1,6 +1,7 @@
 """`ergodiac new`, and the names that a bot and its files cannot have."""
 
 import ast
+import subprocess
 import sys
 from pathlib import Path
 
@@ -72,13 +73,17 @@ def test_nothing_is_overwritten(capsys):
     for name in ("mybot", "file"):
         assert main(["new", name]) == 2
         assert "exists already" in capsys.readouterr().err
+    Path("empty").mkdir()
+    assert main(["new", "empty"]) == 2
+    assert not list(Path("empty").iterdir())
     assert Path("mybot/bot.py").read_text() == "mine"
     assert [path.name for path in Path("mybot").iterdir()] == ["bot.py"]
 
 
 def test_a_missing_folder_is_named(capsys):
     assert main(["new", "nowhere/mybot"]) == 2
-    assert "cannot be created" in capsys.readouterr().err
+    assert "the folder nowhere does not exist. Create it first" in capsys.readouterr().err
+    assert not Path("nowhere").exists()
 
 
 def test_files_that_hide_a_module_are_refused(folder):
@@ -99,3 +104,22 @@ def test_every_name_of_a_module_is_refused():
     for name in sys.stdlib_module_names:
         with pytest.raises(Problem):
             check_name(name)
+
+
+def test_the_folder_itself_is_no_name(capsys):
+    assert main(["new", "."]) == 2
+    assert "give the name of a new folder, such as mybot" in capsys.readouterr().err
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has another shell")
+@pytest.mark.parametrize(
+    "name", ["my bots", "$HOME", "it's", 'a "b" c', "a;b", "a\\b", "c&d", "~e"]
+)
+def test_the_next_step_can_be_copied(name, folder, capsys):
+    (folder / name).mkdir()
+    assert main(["new", f"{name}/ada"]) == 0
+    line = capsys.readouterr().out.splitlines()[-1].partition("ergodiac")[2]
+    shown = subprocess.run(
+        ["/bin/sh", "-c", f"printf '%s\\n' {line}"], capture_output=True, text=True, check=True
+    )
+    assert shown.stdout.splitlines() == ["match", "GAME", f"{name}/ada"]
