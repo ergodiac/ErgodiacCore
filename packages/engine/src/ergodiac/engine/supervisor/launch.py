@@ -1,0 +1,299 @@
+"""Starting a program, with the protection that a system offers."""
+
+import errno
+import os
+import shutil
+import signal
+import subprocess
+import sys
+from collections.abc import Mapping
+from contextlib import suppress
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Protocol, cast, final
+
+__all__ = [
+    "PYTHON_NAMES",
+    "BotProgram",
+    "Launched",
+    "Launcher",
+    "Limits",
+    "PlainLauncher",
+    "Protections",
+    "environment",
+    "is_own_fault",
+]
+
+PYTHON_NAMES = ("python", "python3")
+"""A command that starts with one of these uses the Python that runs the match, on every system."""
+
+# Numeric libraries start one thread for each core unless they are told not to.
+_ONE_THREAD = (
+    "OMP_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "VECLIB_MAXIMUM_THREADS",
+    "NUMEXPR_NUM_THREADS",
+)
+# Without these two, many programs on Windows fail.
+_PASSED_ON = ("PATH", "SystemRoot", "SystemDrive")
+
+# Errors that the bot's own command or files cause. After any other, the machine is to blame.
+_OWN_FAULTS = frozenset(
+    {
+        errno.ENOENT,
+        errno.EACCES,
+        errno.EPERM,
+        errno.ENOEXEC,
+        errno.ENOTDIR,
+        errno.EISDIR,
+        errno.ELOOP,
+        errno.ENAMETOOLONG,
+        errno.E2BIG,
+    }
+)
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class BotProgram:
+    """How to start a bot.
+
+    Attributes:
+        command: The program and its arguments, such as `("python", "bot.py")`. The name `python`
+            means the Python that runs the match. A path is relative to the folder.
+        folder: The bot's own folder, in which it runs.
+    """
+
+    command: tuple[str, ...]
+    folder: Path
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Limits:
+    """What each bot may use, together with its children. None means no limit.
+
+    Attributes:
+        memory_bytes: The most memory.
+        processes: The most processes and threads.
+    """
+
+    memory_bytes: int | None = None
+    processes: int | None = None
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Protections:
+    """What holds in a match. The meaning of each is in `specs/supervisor/README.md`.
+
+    Attributes:
+        children_end: All children of a bot end with it.
+        ends_with_runner: The bots end if the runner is killed.
+        memory: The limit on memory.
+        processes: The limit on processes.
+        runner_hidden: A bot cannot read the runner's memory, which holds the seed.
+        files_hidden: A bot cannot read other files, such as the replay or another bot.
+        no_network: A bot has no network.
+        own_core: Each bot has a processor core of its own.
+    """
+
+    children_end: bool = False
+    ends_with_runner: bool = False
+    memory: bool = False
+    processes: bool = False
+    runner_hidden: bool = False
+    files_hidden: bool = False
+    no_network: bool = False
+    own_core: bool = False
+
+    def missing(self) -> list[str]:
+        """Return the names of those that do not hold."""
+        holds = cast("dict[str, bool]", asdict(self))
+        return [name for name, value in holds.items() if not value]
+
+
+class Launched(Protocol):
+    """A program that was started. Everything here can be called from any thread, and repeated."""
+
+    @property
+    def process(self) -> subprocess.Popen[bytes]:
+        """The process. Its input, output and standard error are pipes."""
+        ...
+
+    def pause(self) -> None:
+        """Stop the program and its children until `resume`."""
+        ...
+
+    def resume(self) -> None:
+        """Let them go on."""
+        ...
+
+    def end(self) -> None:
+        """End the program and its children by force, also if it is paused or has ended."""
+        ...
+
+    def broken_limit(self) -> str | None:
+        """Say which limit ended the program, if the system reports it. Call it after the end."""
+        ...
+
+    def cpu_ns(self) -> int | None:
+        """The processor time that was used, or None if the system does not say."""
+        ...
+
+    def close(self) -> None:
+        """Give back what the system holds for the program, after the end."""
+        ...
+
+
+class Launcher(Protocol):
+    """Starts bots, with a certain protection."""
+
+    @property
+    def name(self) -> str:
+        """A short name, for the replay."""
+        ...
+
+    @property
+    def protections(self) -> Protections:
+        """What holds, from a test and not from the name of the system."""
+        ...
+
+    def launch(self, program: BotProgram, limits: Limits, seat: int) -> Launched:
+        """Start a bot.
+
+        Args:
+            program: The bot.
+            limits: What it may use.
+            seat: Its player number, from 0.
+
+        Returns:
+            The running program.
+
+        Raises:
+            OSError: If it cannot be started. `is_own_fault` says who is to blame.
+        """
+        ...
+
+
+def _python() -> str:
+    """Find the program that is Python itself.
+
+    In a virtual environment on Windows, `python.exe` only starts another program, which is the real
+    one. A bot that is paused would then go on.
+    """
+    if sys.platform == "win32":
+        return cast("str", getattr(sys, "_base_executable", sys.executable))
+    return sys.executable
+
+
+def is_own_fault(error: OSError) -> bool:
+    """Say whether a bot's own command or files caused an error at the start."""
+    return error.errno in _OWN_FAULTS
+
+
+def environment(runner: Mapping[str, str] = os.environ) -> dict[str, str]:
+    """Make the environment of a bot. It holds nothing private, such as a token of the runner."""
+    kept = {name: runner[name] for name in _PASSED_ON if name in runner}
+    if sys.platform == "win32" and _python() != sys.executable:
+        # This way it still finds the packages of the environment. `multiprocessing` does the same.
+        kept["__PYVENV_LAUNCHER__"] = sys.executable
+    return kept | dict.fromkeys(_ONE_THREAD, "1")
+
+
+def _find(program: BotProgram, path: str | None) -> list[str]:
+    """Find the program itself, so that a missing one is noticed on every system."""
+    first, *rest = program.command
+    if first in PYTHON_NAMES:
+        return [_python(), *rest]
+    if Path(first).name != first:
+        # A name with a folder in it, such as `./bot`, is relative to the bot's folder.
+        first = str(program.folder.absolute() / first)
+    found = shutil.which(first, path=path)
+    if found is None and not Path(first).is_file():
+        raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), first)
+    return [found or first, *rest]  # A file that is not a program fails when it is started.
+
+
+@final
+class _Plain:
+    """A program in a process group of its own, on Linux or macOS."""
+
+    def __init__(self, process: subprocess.Popen[bytes]) -> None:
+        self.process: subprocess.Popen[bytes] = process
+        self._closed = False
+
+    def _signal(self, number: int) -> None:
+        if self._closed or sys.platform == "win32":
+            return
+        # Perhaps nobody is left in the group. macOS then says that it is not permitted.
+        with suppress(ProcessLookupError, PermissionError):
+            os.killpg(self.process.pid, number)
+
+    def pause(self) -> None:
+        if sys.platform != "win32":
+            self._signal(signal.SIGSTOP)
+
+    def resume(self) -> None:
+        if sys.platform != "win32":
+            self._signal(signal.SIGCONT)
+
+    def end(self) -> None:
+        if sys.platform == "win32":
+            self.process.kill()
+        else:
+            self._signal(signal.SIGKILL)
+
+    def broken_limit(self) -> str | None:
+        return None
+
+    def cpu_ns(self) -> int | None:
+        return None
+
+    def close(self) -> None:
+        # The system may give the number of the group to somebody else from now on.
+        self._closed = True
+
+
+@final
+class PlainLauncher:
+    """Starts bots as ordinary programs, with little protection.
+
+    A bot can read the user's files and the memory of the runner, with the seed in it. This is for
+    one's own bots on one's own computer.
+    """
+
+    name: str = "plain"
+
+    @property
+    def protections(self) -> Protections:
+        """What holds: nothing that every bot has to respect."""
+        return Protections()
+
+    def launch(self, program: BotProgram, limits: Limits, seat: int) -> Launched:
+        """Start a bot. See `Launcher`."""
+        del seat
+        variables = environment()
+        process = subprocess.Popen(  # noqa: S603  # reason: running the bot's own program is the purpose
+            _find(program, variables.get("PATH")),
+            cwd=program.folder,
+            env=variables,
+            bufsize=0,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
+        if sys.platform == "linux" and limits.memory_bytes is not None:
+            _limit_memory(process.pid, limits.memory_bytes)
+        return _Plain(process)
+
+
+def _limit_memory(pid: int, size: int) -> None:
+    """Limit the memory of a process and of each child that it starts, one by one."""
+    if sys.platform == "linux":
+        import resource  # noqa: PLC0415  # reason: other systems do not have it
+
+        with suppress(ProcessLookupError):  # It has already ended, which will be reported.
+            _ = resource.prlimit(pid, resource.RLIMIT_AS, (size, size))
