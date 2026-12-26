@@ -40,7 +40,7 @@ def play(kind):
             if rule.get("free"):  # Only the document of the power market says what fits.
                 rule = {"kind": rule["kind"], "fields": {"orders": {"options": [[]]}}}
             fields = {
-                name: field["options"][0] if "options" in field else field["min"]
+                name: field["options"][0] if "options" in field else field.get("min", [])
                 for name, field in rule.get("fields", {}).items()
             }
             say({"type": "action", "id": message["id"], "action": {"kind": rule["kind"], **fields}})
