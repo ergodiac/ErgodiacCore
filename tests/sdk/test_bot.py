@@ -142,7 +142,7 @@ def test_what_a_newer_engine_adds_is_ignored(tmp_path):
         changed(act(1), extra=1, legal=new_rule),
     )
     # The input closes here without `end`.
-    assert (done.code, done.log) == (0, "")
+    assert (done.code, done.log) == (0, "The engine says ergodiac.new: {}\n")
     assert done.actions == [{"kind": "take", "count": 1}]
 
 
