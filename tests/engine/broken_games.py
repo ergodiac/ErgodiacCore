@@ -238,6 +238,7 @@ class Harbour(Environment[HarbourConfig]):
     fines: ClassVar[Mapping[str, int]] = {
         "timeout": 1,
         "invalid": 2,
+        "error": 2,
         "crash": 2,
         "protocol": 3,
         "limit_exceeded": 3,
