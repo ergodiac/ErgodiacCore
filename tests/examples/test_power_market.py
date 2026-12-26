@@ -34,7 +34,9 @@ def order(side: object, quantity: object, limit: object) -> dict[str, object]:
 def trade(game: PowerMarket, *orders: dict[str, object]) -> list[object]:
     """Play a period, and return how much of each order was traded."""
     action = {"kind": "trade", "orders": list(orders)}
-    assert game.refuse(0, action) is None
+    host = new_host(game.config.model_dump())
+    host.start(1, SEED)
+    assert host.problem(0, action) is None
     game.apply(Turn(actions={0: action}))
     return [fill["traded"] for fill in game.fills]
 
@@ -131,9 +133,12 @@ def test_right_orders_are_accepted():
 
 
 def test_every_price_in_cents_survives_the_trip_through_dollars():
-    game = market()
-    for cents in range(-10_000, 10_000):
-        assert game.refuse_order(order("buy", 1, cents / 100)) is None
+    host = new_host({"most_orders": 100})
+    host.start(1, SEED)
+    prices = [cents / 100 for cents in range(-10_000, 10_000)]
+    for first in range(0, len(prices), 100):
+        orders = [order("buy", 1, price) for price in prices[first : first + 100]]
+        assert host.problem(0, {"kind": "trade", "orders": orders}) is None
 
 
 def test_doing_nothing_scores_zero():
