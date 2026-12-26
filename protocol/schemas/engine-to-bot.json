@@ -45,6 +45,18 @@
           "$ref": "#/$defs/LegalActions",
           "description": "The actions that are legal now."
         },
+        "default": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JsonObject"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A legal action that the game takes as a safe choice, or null if it names none."
+        },
         "time_ms": {
           "$ref": "#/$defs/Count",
           "description": "The allowance for this move."

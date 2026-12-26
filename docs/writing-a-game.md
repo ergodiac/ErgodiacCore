@@ -242,13 +242,15 @@ the library uses a default action, or the player forfeits. Your game sees only t
 [The rules for a match](../specs/match/README.md) say which failures lead to a forfeit. The
 default action is the first legal one, with the lowest value in each field. Replace
 `default_action(seat)` if that is a bad choice, or return `None` if there is no safe one. The player
-then forfeits.
+then forfeits. Every request tells the player its default action, so it must not reveal anything hidden.
 
 If your rules have their own penalty for a failed bot, set `handles_faults=True` in the properties.
-`turn.faults` then holds `timeout`, `invalid`, `crash`, `protocol` or `limit_exceeded` for that
-player, and `apply` decides what happens. The library then forfeits nobody, so say when a player is
-out. Two things are easy to miss:
+`turn.faults` then holds `timeout`, `invalid`, `error`, `crash`, `protocol` or `limit_exceeded` for that
+player, and `apply` decides what happens. The library then counts nothing and forfeits nobody, so say
+when a player is out. Three things are easy to miss:
 
+- An `error` is a mistake in the bot's code that costs it this one move. The bot goes on, unlike after a
+  `crash`.
 - A bot that is still busy with one late answer also misses the requests that follow. Your game gets
   a `timeout` for each of them, and `turn.busy` holds the player each time except the first. If one slow
   answer should cost only one penalty, skip the players in `turn.busy`.

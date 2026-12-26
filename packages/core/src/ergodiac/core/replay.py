@@ -42,6 +42,7 @@ __all__ = [
 
 type Name = Annotated[str, Field(min_length=1, max_length=200)]
 type Count = Annotated[int, Field(ge=0)]
+_STATUSES = "Known: ok, timeout, invalid, error, crash, protocol, limit_exceeded, forfeit."
 
 
 def _check_legal(legal: tuple[LegalAction, ...]) -> tuple[LegalAction, ...]:
@@ -197,7 +198,7 @@ class ActionRecord(OutputModel):
     request_id: int
     status: Annotated[
         Name,
-        Field(description="Known: ok, timeout, invalid, crash, protocol, limit_exceeded, forfeit."),
+        Field(description=_STATUSES),
     ]
     action: PlainObject | None
     code: str | None = Field(default=None, exclude_if=_is_none)

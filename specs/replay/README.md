@@ -114,7 +114,7 @@ Hidden markers may appear only in `state` and in the `payload` of events. `confi
 the same one.
 
 An action has `seat`, `request_id`, `status`, `action`, and optional `code`, `reason`, `busy`, `wall_ns` and
-`cpu_ns`. The known values of `status` are `ok`, `timeout`, `invalid`, `crash`, `protocol`,
+`cpu_ns`. The known values of `status` are `ok`, `timeout`, `invalid`, `error`, `crash`, `protocol`,
 `limit_exceeded` and `forfeit`. `action` is the action that the game applied, which may be a
 replacement for a bad one. It is `null` if there was none, or if this copy withholds it.
 
