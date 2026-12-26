@@ -141,6 +141,14 @@ def test_every_price_in_cents_survives_the_trip_through_dollars():
         assert host.problem(0, {"kind": "trade", "orders": orders}) is None
 
 
+def test_a_refusal_names_the_order():
+    host = new_host({})
+    host.start(1, SEED)
+    orders = [order("buy", 1, 1), order("buy", 1, 41.255)]
+    found = host.problem(0, {"kind": "trade", "orders": orders})
+    assert found.reason == "orders item 2: limit has more than 2 decimals"
+
+
 def test_doing_nothing_scores_zero():
     host = new_host({"periods": 3})
     position = host.start(1, SEED)

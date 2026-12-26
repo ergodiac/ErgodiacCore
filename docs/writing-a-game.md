@@ -183,9 +183,11 @@ An action is an object with a `kind` and the fields that you list. `legal` retur
 | `allow("fold")` | `{"kind": "fold"}` |
 | `allow("bid", amount=integer(0, 5))` | `{"kind": "bid", "amount": 3}` |
 | `allow("bid", amount=integer(0, 100, step=5))` | Only multiples of 5 |
-| `allow("price", at=number(0, 1.5))` | Any number in the range, such as `0.75` |
+| `allow("sell", price=decimal(0, 100, places=2))` | `{"kind": "sell", "price": 41.25}`, but not `41.255` |
+| `allow("aim", at=number(0, 1.5))` | Any number in the range, such as `0.75` |
 | `allow("play", card=one_of(hand))` | One of the listed values |
 | `allow("discard", cards=some_of(hand, at_least=1, at_most=3))` | A list of different values |
+| `allow("trade", orders=list_of(at_most=5, good=one_of(["tea"]), count=integer(1, 9)))` | `{"kind": "trade", "orders": [{"good": "tea", "count": 3}]}` |
 | `allow_any("orders")` | Any fields at all. See below |
 
 The library checks each reply before your game sees it, so `apply` never gets an illegal action. For
@@ -197,10 +199,33 @@ and not a set, because the order of a set can differ between runs.
 
 The rules are sent to the player, so they must not reveal anything hidden.
 
-**When the choices cannot be listed**, such as a list of orders, use `allow_any("orders")` and define
-`refuse`. It gets the raw action, in which only `kind` has been checked, and returns why the action is
-illegal, or `None` if it is fine. Check everything there, including the type of each field, because
-the action comes straight from a bot.
+**For a list of orders**, `list_of` gives a rule for each field of an order. Every order has exactly
+these fields, and two orders can be the same:
+
+```python
+def legal(self, seat: int) -> list[LegalAction]:
+    orders = list_of(
+        at_most=5,
+        side=one_of(["buy", "sell"]),
+        quantity=integer(1, 10),
+        limit=decimal(-10_000, 10_000, places=2),
+    )
+    return [allow("trade", orders=orders)]
+```
+
+A refusal names the order, such as `orders item 1: limit has more than 2 decimals`. The default action
+is the shortest list, which is empty unless you set `at_least`. An order can hold numbers and listed
+values, but not another `list_of` or `some_of`. [`examples/power_market.py`](../examples/power_market.py)
+is a whole game of this kind.
+
+**Money and other decimals:** `decimal` allows only so many digits after the point. To make sums exact,
+turn each value into whole units first, such as cents: `round(price * 100)`. Whole numbers in the
+action itself, as in `price=integer(0, 10_000)`, are exact without that.
+
+**When no rule can say what is allowed**, such as orders of which only some have a limit, use
+`allow_any("orders")` and define `refuse`. It gets the raw action, in which only `kind` has been checked,
+and returns why the action is illegal, or `None` if it is fine. Check everything there, including the
+type of each field, because the action comes straight from a bot.
 
 ```python
 def default_action(self, seat: int) -> dict[str, object]:
@@ -214,11 +239,8 @@ def refuse(self, seat: int, action: Action) -> str | None:
 ```
 
 Remember that in Python `True` is also an `int`. Say in the game's description what a bot can send,
-because the rule does not tell it. Without `default_action`, a player whose bot fails has to forfeit.
-[`examples/power_market.py`](../examples/power_market.py) is a whole game of this kind.
-
-**Money and other decimals** are easiest as whole numbers, such as cents: `price=integer(0, 10_000)`.
-Sums are then exact.
+because the rule does not tell it. A program cannot make such an action by itself, so a bot gets less
+help. Without `default_action`, a player whose bot fails has to forfeit.
 
 ## Applying a turn
 

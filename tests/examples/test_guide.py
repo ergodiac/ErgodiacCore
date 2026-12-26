@@ -19,12 +19,16 @@ from ergodiac.core.env import (
     Properties,
     allow,
     allow_any,
+    decimal,
     hidden,
     integer,
+    list_of,
     number,
     one_of,
     some_of,
 )
+from ergodiac.core.env.choices import simplest
+from ergodiac.core.legal import LegalAction, violation
 from ergodiac.core.local import connect
 from ergodiac.core.rng import Rng
 from ergodiac.core.seeds import MasterSeed
@@ -139,19 +143,33 @@ def test_the_examples_in_the_table_of_rules_are_true():
     names = {
         "allow": allow,
         "allow_any": allow_any,
+        "decimal": decimal,
         "integer": integer,
+        "list_of": list_of,
         "number": number,
         "one_of": one_of,
         "some_of": some_of,
         "hand": [1, 2, 3],
     }
     rows = re.findall(r"^\| `(allow.*?)` \| (.*?) \|$", GUIDE, re.MULTILINE)
-    assert len(rows) == 7
+    assert len(rows) == 9
     for code, text in rows:
         rule = eval(code, names)  # noqa: S307  # reason: the code is in our own guide
         shown = re.search(r"`(\{.*\})`", text)
         if shown:
             assert rule.problem(ast.literal_eval(shown[1])) is None
+
+
+def test_the_list_of_orders_in_the_guide_is_explained_as_it_says():
+    names: dict[str, Any] = {"LegalAction": LegalAction, "allow": allow, "decimal": decimal}
+    names |= {"integer": integer, "list_of": list_of, "one_of": one_of}
+    exec(snippet("def legal("), names)  # noqa: S102  # reason: the code is in our own guide
+    legal = names["legal"](None, 0)
+    order = {"side": "buy", "quantity": 3, "limit": 41.255}
+    found = violation({"kind": "trade", "orders": [order]}, legal)
+    assert found is not None
+    assert f"such as `{found.reason}`" in GUIDE
+    assert simplest(legal) == {"kind": "trade", "orders": []}
 
 
 def test_a_stream_has_the_methods_that_the_guide_names():

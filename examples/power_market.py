@@ -6,7 +6,7 @@ last period and sends a list of orders. An empty list means no trade. An order i
     {"side": "buy", "quantity": 3, "limit": 41.25}
 
 - `side` is "buy" or "sell", `quantity` is a whole number from 1 to the capacity of the battery, and
-  `limit` is a price in dollars with at most two decimals. It may be negative.
+  `limit` is a price in dollars from -10,000 to 10,000, with at most two decimals.
 - Then the price of the new period is drawn. It moves back towards the usual price by a fifth of the
   distance, and by a random amount. It may be negative: then buyers are paid, and sellers pay.
 - The orders are filled one at a time, as listed, all at that same price. A buy order is filled if
@@ -31,10 +31,12 @@ from ergodiac.core.env import (
     Outcome,
     Properties,
     Turn,
-    allow_any,
+    allow,
+    decimal,
+    integer,
+    list_of,
+    one_of,
 )
-
-HIGHEST_LIMIT = 10_000  # dollars, above or below zero
 
 
 class PowerMarketConfig(InputModel):
@@ -54,14 +56,6 @@ def to_cents(dollars: float) -> int:
     return round(dollars * 100)
 
 
-def is_price(value: object) -> bool:
-    """Say whether a value from a bot is a price in dollars that an order may have."""
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        return False
-    # 1.1 * 100 is not exactly 110, so compare in dollars and not in cents.
-    return -HIGHEST_LIMIT <= value <= HIGHEST_LIMIT and to_cents(value) / 100 == value
-
-
 class PowerMarket(Environment[PowerMarketConfig]):
     """One match."""
 
@@ -79,40 +73,16 @@ class PowerMarket(Environment[PowerMarketConfig]):
         return {0: "trade"}
 
     def observe(self, seat: int) -> dict[str, object]:
-        return {
-            **self.state(),
-            "highest_limit": HIGHEST_LIMIT,
-        }
+        return self.state()
 
     def legal(self, seat: int) -> list[LegalAction]:
-        return [allow_any("trade")]
-
-    def default_action(self, seat: int) -> dict[str, object]:
-        return {"kind": "trade", "orders": []}
-
-    def refuse(self, seat: int, action: Mapping[str, object]) -> str | None:
-        orders = action.get("orders")
-        if set(action) != {"kind", "orders"} or not isinstance(orders, list):
-            return "a trade needs a list of orders, and nothing else"
-        if len(orders) > self.config.most_orders:
-            return f"at most {self.config.most_orders} orders are allowed"
-        for number, order in enumerate(orders, start=1):
-            if problem := self.refuse_order(order):
-                return f"order {number}: {problem}"
-        return None
-
-    def refuse_order(self, order: object) -> str | None:
-        """Say what is wrong with one order, or return `None`."""
-        if not isinstance(order, dict) or set(order) != {"side", "quantity", "limit"}:
-            return "it needs side, quantity and limit, and nothing else"
-        if order["side"] not in ("buy", "sell"):
-            return "side must be buy or sell"
-        quantity = order["quantity"]
-        if type(quantity) is not int or not 1 <= quantity <= self.config.capacity:
-            return f"quantity must be a whole number from 1 to {self.config.capacity}"
-        if not is_price(order["limit"]):
-            return f"limit must have at most two decimals, within {HIGHEST_LIMIT} of zero"
-        return None
+        orders = list_of(
+            at_most=self.config.most_orders,
+            side=one_of(["buy", "sell"]),
+            quantity=integer(1, self.config.capacity),
+            limit=decimal(-10_000, 10_000, places=2),
+        )
+        return [allow("trade", orders=orders)]
 
     def apply(self, turn: Turn) -> None:
         if turn.forfeits:
