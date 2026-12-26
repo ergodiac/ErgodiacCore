@@ -22,6 +22,7 @@ __all__ = [
     "Protections",
     "environment",
     "is_own_fault",
+    "one_thread",
 ]
 
 PYTHON_NAMES = ("python", "python3")
@@ -134,6 +135,17 @@ class Launched(Protocol):
         """End the program and its children by force, also if it is paused or has ended."""
         ...
 
+    def not_started(self, log: bytes) -> tuple[str, bool] | None:
+        """Say after the end why the bot itself never ran, if something around it failed.
+
+        Args:
+            log: What was written to standard error.
+
+        Returns:
+            None if the bot ran, or the reason, and whether the bot's own command is the cause.
+        """
+        ...
+
     def broken_limit(self) -> str | None:
         """Say which limit ended the program, if the system reports it. Call it after the end."""
         ...
@@ -156,8 +168,16 @@ class Launcher(Protocol):
         ...
 
     @property
+    def cores(self) -> int:
+        """How many bots of a match get a processor core of their own."""
+        ...
+
+    @property
     def protections(self) -> Protections:
-        """What holds, from a test and not from the name of the system."""
+        """What holds, from a test and not from the name of the system.
+
+        A limit holds only if one is set, and there must be a core for every bot.
+        """
         ...
 
     def launch(self, program: BotProgram, limits: Limits, seat: int) -> Launched:
@@ -199,7 +219,12 @@ def environment(runner: Mapping[str, str] = os.environ) -> dict[str, str]:
     if sys.platform == "win32" and _python() != sys.executable:
         # This way it still finds the packages of the environment. `multiprocessing` does the same.
         kept["__PYVENV_LAUNCHER__"] = sys.executable
-    return kept | dict.fromkeys(_ONE_THREAD, "1")
+    return kept | one_thread()
+
+
+def one_thread() -> dict[str, str]:
+    """Return the settings that keep numeric libraries to one thread."""
+    return dict.fromkeys(_ONE_THREAD, "1")
 
 
 def _find(program: BotProgram, path: str | None) -> list[str]:
@@ -245,6 +270,9 @@ class _Plain:
         else:
             self._signal(signal.SIGKILL)
 
+    def not_started(self, log: bytes) -> tuple[str, bool] | None:
+        del log  # A program that cannot be started is noticed at once.
+
     def broken_limit(self) -> str | None:
         return None
 
@@ -265,6 +293,7 @@ class PlainLauncher:
     """
 
     name: str = "plain"
+    cores: int = 0
 
     @property
     def protections(self) -> Protections:
