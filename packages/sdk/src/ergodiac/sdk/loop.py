@@ -2,13 +2,14 @@
 
 import json
 import sys
-import traceback
 from collections.abc import Callable, Iterable
 from random import Random
 from typing import Any, BinaryIO, Final, ParamSpec, TypeVar, final
 
 from ergodiac.sdk.bot import Bot, Request
-from ergodiac.sdk.streams import take_streams
+from ergodiac.sdk.move import clean_move
+from ergodiac.sdk.report import explain, report, watch
+from ergodiac.sdk.streams import saved_messages, take_streams
 from ergodiac.sdk.version import __version__
 
 __all__ = ["run"]
@@ -19,7 +20,8 @@ T = TypeVar("T")
 
 _PROTOCOL: Final = 1
 _MAX_TEXT: Final = 64
-_MAX_ERROR: Final = 1000
+# When the start takes too long, the engine ends the bot at once. The report must come before that.
+_START: Final = 0.9
 
 
 def run(bot: type[Bot]) -> None:
@@ -35,17 +37,25 @@ def run(bot: type[Bot]) -> None:
     An error in `act` costs that move, and the match goes on. An error in `events` costs the next
     move. An error at the start ends the program.
 
+    To look for a mistake, start the bot with the saved messages of a match: `python bot.py
+    bot0.jsonl`. It then answers them without a time limit, and `input()` and `breakpoint()` work.
+
     Args:
         bot: The class of the bot, and not an object: `run(MyBot)`, not `run(MyBot())`.
 
     Raises:
         TypeError: If `bot` is not a class that inherits from `Bot`, or has no method `act`.
-        SystemExit: If the bot failed at the start or the end of the match.
+        SystemExit: If the bot failed at the start or the end of the match, or was started by hand
+            without the messages of a match.
     """
     bot = _checked(bot)
-    source, sink = take_streams()
+    saved = saved_messages()
+    source, sink = take_streams(connected=saved is None)
     try:
-        fine = _Match(bot, sink).play(source)
+        if saved is None:
+            fine = _Match(bot, sink, timed=True).play(source)
+        else:
+            fine = _Match(bot, sink, timed=False).play(saved)
     except OSError:
         return  # The engine has closed the match. An error in the bot's own code never gets here.
     if not fine:
@@ -68,14 +78,6 @@ def _checked(bot: object) -> type[Bot]:
     return bot
 
 
-def _explain(error: Exception) -> str:
-    """Give the error in one line, as Python shows it at the end of a report."""
-    lines = traceback.format_exception_only(error)
-    text = next((line for line in lines if not line.startswith(" ")), lines[-1]).strip()
-    # Half of a surrogate pair would make the message invalid.
-    return text.encode(errors="backslashreplace").decode()[:_MAX_ERROR]
-
-
 def _line(message: dict[str, Any]) -> bytes:
     return json.dumps(message, separators=(",", ":"), allow_nan=False).encode() + b"\n"
 
@@ -84,10 +86,12 @@ def _line(message: dict[str, Any]) -> bytes:
 class _Match:
     """The bot's side of one match."""
 
-    def __init__(self, bot_class: type[Bot], sink: BinaryIO) -> None:
+    def __init__(self, bot_class: type[Bot], sink: BinaryIO, *, timed: bool) -> None:
         self._class = bot_class
         self._sink = sink
+        self._timed = timed
         self._bot: Bot | None = None
+        self._time_ms: float = 0  # What is left for the current message.
         self._failed: str | None = None  # The error in `events` that the next move pays for.
 
     def play(self, source: Iterable[bytes]) -> bool:
@@ -126,6 +130,8 @@ class _Match:
         # Without a call of `super().__init__()`, a bot works as well.
         bot = self._class.__new__(self._class)
         bot.info = hello
+        clock = hello["clock"]
+        self._time_ms = clock["handshake_ms"] * _START
         bot.rng = Random(hello["seed"])  # noqa: S311  # reason: a bot's choices, repeatable from its seed
         _, error = self._call("__init__()", bot.__init__)
         if error is None:
@@ -134,6 +140,7 @@ class _Match:
             self._send({"type": "error", "message": error})
             return False
         self._bot = bot
+        self._time_ms = clock["per_move_ms"] + clock["bank_ms"]
         name = self._class.__name__[:_MAX_TEXT]
         self._send({"type": "ready", "name": name, "sdk": f"python/{__version__}"[:_MAX_TEXT]})
         return True
@@ -149,8 +156,9 @@ class _Match:
             phase=message.get("phase", ""),
             step=step,
             id=number,
+            rng=bot.rng,
         )
-
+        self._time_ms = request.time_ms + request.bank_ms
         error, self._failed = self._failed, None
         if error is None:
             line, error = self._call(f"act() in step {step}", self._choose, bot, request)
@@ -162,11 +170,10 @@ class _Match:
     @staticmethod
     def _choose(bot: Bot, request: Request) -> bytes:
         """Ask the bot, and write its answer as a line."""
-        return _line({"type": "action", "id": request.id, "action": bot.act(request)})
+        return _line({"type": "action", "id": request.id, "action": clean_move(bot.act(request))})
 
-    @staticmethod
     def _call(
-        what: str, call: Callable[P, T], *args: P.args, **kwargs: P.kwargs
+        self, what: str, call: Callable[P, T], *args: P.args, **kwargs: P.kwargs
     ) -> tuple[T | None, str | None]:
         """Call the bot's own code. If it fails, write that to the log.
 
@@ -174,11 +181,11 @@ class _Match:
             The result and the error. One of them is None.
         """
         try:
-            return call(*args, **kwargs), None
+            with watch(self._time_ms if self._timed else None):
+                return call(*args, **kwargs), None
         except Exception as error:  # noqa: BLE001  # reason: the bot's own code can fail in any way
-            _ = sys.stderr.write(f"Your code failed in {what}.\n")
-            traceback.print_exception(error)
-            return None, _explain(error)
+            report(what, error)
+            return None, explain(error)
 
     def _send(self, message: dict[str, Any]) -> None:
         self._write(_line(message))

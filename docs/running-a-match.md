@@ -85,6 +85,9 @@ can repeat the match for their bot alone:
 python bot.py < bot0.jsonl
 ```
 
+A bot that uses `ergodiac.sdk` also takes the file as an argument: `python bot.py bot0.jsonl`. The keyboard is
+then free for `breakpoint()`.
+
 ## Was the replay changed?
 
 `play_again` plays the match again from the replay, without the bots, and compares every step.
