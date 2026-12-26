@@ -16,6 +16,12 @@ dependencies = [
 [project.scripts]
 ergodiac = "ergodiac.cli:main"
 
+# A package announces its games in this group. `ergodiac games` lists them.
+[project.entry-points."ergodiac.games"]
+kuhn_poker = "ergodiac.games.kuhn_poker:KuhnPoker"
+sealed_bid = "ergodiac.games.sealed_bid:SealedBid"
+take_stones = "ergodiac.games.take_stones:TakeStones"
+
 [project.urls]
 Repository = "https://github.com/ergodiac/ErgodiacCore"
 
@@ -33,3 +39,9 @@ build-backend = "hatchling.build"
 # `ergodiac` is a namespace shared by several distributions, so it has no __init__.py.
 [tool.hatch.build.targets.wheel]
 packages = ["src/ergodiac"]
+
+# The small games of the guide are also installed, so that there is something to play.
+[tool.hatch.build.targets.wheel.force-include]
+"../../examples/kuhn_poker.py" = "ergodiac/games/kuhn_poker.py"
+"../../examples/sealed_bid.py" = "ergodiac/games/sealed_bid.py"
+"../../examples/take_stones.py" = "ergodiac/games/take_stones.py"
