@@ -23,6 +23,7 @@ if __name__ == "__main__":
 | `request.legal` | The moves that are legal now |
 | `request.time_ms`, `request.bank_ms` | The time for this move, and what is left of your extra time |
 | `request.default` | A safe move, if the engine names one |
+| `request.random_action()` | A random legal move: a first bot in one line. In a game that does not list its choices, it is `request.default` |
 | `self.info` | What the engine said at the start: your `seat`, the number of `players`, the game's `config` |
 | `self.rng` | Random numbers that repeat when the match is repeated |
 
@@ -31,6 +32,18 @@ A bot can also have the methods `start(self)`, `events(self, events)` and `end(s
 - `print()` writes to the bot's log. `input()` fails at once, because no keyboard is connected.
 - An error in `act` costs that move, and an error in `events` costs the next one. The game decides what a
   lost move means. The log says what went wrong. An error at the start of the match ends the bot.
+- Whole decimals such as `2.0` are sent as integers. Numbers and arrays of NumPy become ordinary ones.
+- If a move takes too long, the log says `Timeout`, and below it where your code was at that moment.
+
+To look for a mistake, run the bot again with the messages it was sent in a match:
+
+```sh
+python bot.py bot0.jsonl
+```
+
+There is then no time limit, and `print()`, `input()` and `breakpoint()` work as usual. `author_files` of
+`run_match` [saves the messages](https://github.com/ergodiac/ErgodiacCore/blob/main/docs/running-a-match.md#helping-an-author).
+
 - The names are those of the [protocol](https://github.com/ergodiac/ErgodiacCore/blob/main/specs/protocol/README.md),
   which is all you need to write a bot without this package.
 

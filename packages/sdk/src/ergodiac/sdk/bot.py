@@ -1,8 +1,10 @@
 """What the author of a bot writes and gets. The names are those of the bot protocol."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from random import Random
 from typing import Any
+
+from ergodiac.sdk.choose import choose
 
 __all__ = ["Bot", "Request"]
 
@@ -24,6 +26,7 @@ class Request:
         phase: The game's name for this part of the turn.
         step: The step of the match, from 0.
         id: The request's number.
+        rng: Where `random_action` gets its random numbers. In a match it is the bot's own `rng`.
     """
 
     observation: dict[str, Any]
@@ -34,6 +37,21 @@ class Request:
     phase: str = ""
     step: int = 0
     id: int = 1
+    rng: Random = field(default_factory=Random, repr=False)
+
+    def random_action(self) -> dict[str, Any]:
+        """Choose a legal move at random.
+
+        A game can allow a kind of move without listing its choices. Such an entry of `legal` has
+        `"free": true` and is never chosen. If there are no others, you get `default`.
+
+        Returns:
+            The move, which `act` can return as it is.
+
+        Raises:
+            ValueError: If no entry lists its choices and there is no `default`.
+        """
+        return choose(self.legal, self.default, self.rng)
 
 
 class Bot:
