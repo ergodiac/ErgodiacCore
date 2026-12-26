@@ -85,6 +85,13 @@ def test_the_folder_of_a_match(folder, bot, allowance, capsys):
     assert "result: completed" in out
 
 
+def test_the_folder_of_several_matches_names_one(folder, bot, allowance, capsys):
+    bot("mine", "return request.default")
+    assert main(["match", "take_stones", "mine", "--matches", "2"]) == 0
+    assert main(["replay", str(Path("matches", "0001"))]) == 2
+    assert f"such as {Path('matches', '0001', '0001')}\n" in capsys.readouterr().err
+
+
 def test_wrong_arguments(tmp_path, capsys):
     assert main(["replay", str(tmp_path)]) == 2
     assert "is a folder without a replay.jsonl" in capsys.readouterr().err

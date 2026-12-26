@@ -34,6 +34,10 @@ def run(options: argparse.Namespace) -> int:
     if file.is_dir():
         if not is_file(file / REPLAY):
             message = f"{clean(str(file))} is a folder without a {REPLAY}"
+            # The folder of several matches has one folder for each.
+            matches = sorted(found.parent for found in file.glob(f"*/{REPLAY}"))
+            if matches:
+                message += f". Choose one match in it, such as {clean(str(matches[0]))}"
             raise Problem(message)
         file /= REPLAY
     shown = clean(str(file))
