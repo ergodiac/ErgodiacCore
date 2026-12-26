@@ -37,6 +37,8 @@ def play(kind):
             if kind == "slow" and message["id"] == 2:
                 time.sleep(3.5 * message["time_ms"] / 1000)
             rule = message["legal"][0]
+            if rule.get("free"):  # Only the document of the power market says what fits.
+                rule = {"kind": rule["kind"], "fields": {"orders": {"options": [[]]}}}
             fields = {
                 name: field["options"][0] if "options" in field else field["min"]
                 for name, field in rule.get("fields", {}).items()

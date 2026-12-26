@@ -1,7 +1,7 @@
 """The match loop, the Python bot supervisor, tournaments, ratings and the local runner."""
 
-from importlib.metadata import version
+from ergodiac.engine.match import MatchReport
+from ergodiac.engine.run import BotEntry, MatchRequest, run_match
+from ergodiac.engine.version import __version__
 
-__all__ = ["__version__"]
-
-__version__ = version("ergodiac-engine")
+__all__ = ["BotEntry", "MatchReport", "MatchRequest", "__version__", "run_match"]

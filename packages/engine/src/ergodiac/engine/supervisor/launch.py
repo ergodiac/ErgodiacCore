@@ -21,6 +21,7 @@ __all__ = [
     "PlainLauncher",
     "Protections",
     "environment",
+    "find_program",
     "is_own_fault",
     "one_thread",
 ]
@@ -227,7 +228,7 @@ def one_thread() -> dict[str, str]:
     return dict.fromkeys(_ONE_THREAD, "1")
 
 
-def _find(program: BotProgram, path: str | None) -> list[str]:
+def find_program(program: BotProgram, path: str | None) -> list[str]:
     """Find the program itself, so that a missing one is noticed on every system."""
     first, *rest = program.command
     if first in PYTHON_NAMES:
@@ -305,7 +306,7 @@ class PlainLauncher:
         del seat
         variables = environment()
         process = subprocess.Popen(  # noqa: S603  # reason: running the bot's own program is the purpose
-            _find(program, variables.get("PATH")),
+            find_program(program, variables.get("PATH")),
             cwd=program.folder,
             env=variables,
             bufsize=0,

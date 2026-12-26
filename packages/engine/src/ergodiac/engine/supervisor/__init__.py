@@ -14,6 +14,7 @@ from ergodiac.engine.supervisor.launch import (
     Protections,
 )
 from ergodiac.engine.supervisor.process import ProcessSupervisor
+from ergodiac.engine.supervisor.windows import JobLauncher
 
 __all__ = [
     "Bot",
@@ -22,6 +23,7 @@ __all__ = [
     "FactKind",
     "Fence",
     "FenceError",
+    "JobLauncher",
     "Launched",
     "Launcher",
     "Limits",

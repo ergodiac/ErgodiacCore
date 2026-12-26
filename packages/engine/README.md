@@ -2,9 +2,9 @@
 
 The match loop, the Python bot supervisor, tournaments, ratings and the local runner.
 
-**Status:** the game checker, `ergodiac.engine.check`, works. So do the match loop,
-`ergodiac.engine.match`, and `ergodiac.engine.supervisor`, which runs bots, on Linux behind a fence. The
-rest is empty. Pre-alpha, and nothing is published yet.
+**Status:** `run_match` [plays a match](https://github.com/ergodiac/ErgodiacCore/blob/main/docs/running-a-match.md),
+and `ergodiac.engine.check` checks a game. Tournaments and ratings are not there yet. Pre-alpha, and nothing
+is published yet.
 
 **Does not belong here:** Rules of a particular game, or a hard dependency on `ergodiac-native`.
 
