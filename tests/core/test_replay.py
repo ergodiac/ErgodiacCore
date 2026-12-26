@@ -331,6 +331,17 @@ def test_what_a_newer_version_adds_is_ignored():
     assert records(replay) == records(read_replay(EXAMPLE))
 
 
+def test_a_rule_of_an_unknown_kind_damages_the_file_and_a_new_part_does_not():
+    lines = example_lines()
+    rule = lines[1]["requests"][0]["legal"][0]
+    rule["fields"] = {"x": {"min": 0, "max": 1, "new": 1}}
+    replay = load(sealed(lines))
+    assert (replay.verdict, len(replay.steps)) == ("complete", 2)
+    rule["fields"] = {"x": {"new": 1}}
+    replay = load(sealed(lines))
+    assert (replay.verdict, len(replay.steps)) == ("damaged", 0)
+
+
 def test_unknown_names_can_be_read():
     lines = example_lines()
     lines[0]["clock"]["mode"] = "sand_glass"

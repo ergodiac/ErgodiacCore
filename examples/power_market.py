@@ -59,7 +59,7 @@ def to_cents(dollars: float) -> int:
 class PowerMarket(Environment[PowerMarketConfig]):
     """One match."""
 
-    properties = Properties(name="power_market", rules_version=1, min_players=1, max_players=1)
+    properties = Properties(name="power_market", rules_version=2, min_players=1, max_players=1)
 
     def setup(self) -> None:
         self.price = self.config.usual_price  # in cents, like `money`

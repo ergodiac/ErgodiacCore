@@ -465,6 +465,23 @@ def test_the_game_alone_decides_what_an_error_costs():
     assert (played.result.faults, played.outcome.forfeits) == ((), ())
 
 
+@pytest.mark.parametrize("answer", [act, failed])
+def test_a_late_answer_means_that_the_bot_is_free_again(answer):
+    def bot(message):
+        if message["type"] == "act" and message["id"] <= 3:
+            # The bank is empty after request 1. The answer to request 2 is late, but it comes
+            # before request 3 is sent, because the other player still thinks. Request 3 has none.
+            if message["id"] < 3:
+                yield (200, act(message)) if message["id"] == 1 else (150, answer(message))
+        else:
+            yield from good(message)
+
+    clock = Clock(handshake_ms=1000, per_move_ms=100, bank_ms=100)
+    played = play(Turns, bot, slow({2: 190}), clock=clock, failures=2)
+    # The bot owed nothing when request 3 was sent, so that is a second counted failure.
+    assert played.statuses() == ["ok", "timeout", "forfeit:timeout"]
+
+
 def test_an_error_takes_time_like_an_answer():
     def bot(message):
         if message["type"] == "act" and message["id"] == 2:

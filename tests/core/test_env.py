@@ -10,7 +10,7 @@ from typing import Any, cast
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from pydantic import BaseModel
+from pydantic import BaseModel, JsonValue
 from take_stones import TakeStones, TakeStonesConfig
 
 from ergodiac.core.boundary import ConfigError, GameError, Reply, plain
@@ -420,6 +420,21 @@ def test_a_list_holds_only_simple_rules():
         _ = list_of(at_most=2, more=cast("Any", list_of(at_most=1, n=integer(0, 1))))
     with pytest.raises(TypeError, match="side needs a rule"):
         _ = list_of(at_most=2, side=cast("Any", ["buy", "sell"]))
+
+
+def test_the_fields_of_a_list_can_be_a_dictionary():
+    n = integer(0, 3)
+    assert list_of({"n": n}, at_most=2) == list_of(at_most=2, n=n)
+    legal = [allow("play", x=list_of({"at_most": n, "at_least": n, "fields": n}, at_most=1))]
+    item: JsonValue = {"at_most": 1, "at_least": 2, "fields": 3}
+    assert violation({"kind": "play", "x": [item]}, legal) is None
+    assert violation({"kind": "play", "x": [item, item]}, legal) is not None
+    with pytest.raises(TypeError, match="not both"):
+        _ = list_of({"n": n}, at_most=2, m=n)
+    with pytest.raises(TypeError, match="n needs a rule"):
+        _ = list_of({"n": cast("Any", 3)}, at_most=2)
+    with pytest.raises(TypeError, match="n is a list inside a list"):
+        _ = list_of({"n": cast("Any", some_of([1], at_most=1))}, at_most=2)
 
 
 PLAIN = st.none() | st.booleans() | st.integers(-9, 9) | st.text("ab", max_size=2)

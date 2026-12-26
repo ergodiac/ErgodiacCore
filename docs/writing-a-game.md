@@ -218,6 +218,8 @@ is the shortest list, which is empty unless you set `at_least`. An order can hol
 values, but not another `list_of` or `some_of`. [`examples/power_market.py`](../examples/power_market.py)
 is a whole game of this kind.
 
+A field called `at_most` or `at_least` needs a dictionary: `list_of({"at_most": integer(1, 9)}, at_most=5)`.
+
 **Money and other decimals:** `decimal` allows only so many digits after the point. To make sums exact,
 turn each value into whole units first, such as cents: `round(price * 100)`. Whole numbers in the
 action itself, as in `price=integer(0, 10_000)`, are exact without that.

@@ -4,7 +4,7 @@ import importlib
 import random
 import subprocess
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
 
@@ -100,6 +100,19 @@ class HighCard(Environment[NoConfig]):
             "turn": self.turn,
             "round": self.rounds,
         }
+
+
+class CardInDefault(HighCard):
+    """Players learn their own card only from their default action. This is correct."""
+
+    def observe(self, seat: int) -> dict[str, object]:
+        return {"bets": self.bets, "round": self.rounds}
+
+    def legal(self, seat: int) -> list[LegalAction]:
+        return [allow("bet", amount=integer(0, 9))]
+
+    def default_action(self, seat: int) -> dict[str, object]:
+        return {"kind": "bet", "amount": self.cards[seat]}
 
 
 class LateLeak(HighCard):
@@ -301,6 +314,14 @@ def codes(report: Report) -> set[str]:
     return {finding.code for finding in report.findings}
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _no_time_limit() -> Iterator[None]:
+    """Let each check play all its matches, however slow or busy the computer is."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("ergodiac.engine.check.search._MOST_SECONDS", 3600.0)
+        yield
+
+
 @pytest.fixture(scope="module")
 def stones() -> Report:
     return check_game(TakeStones)
@@ -319,7 +340,7 @@ def test_a_correct_game_passes(stones: Report):
     assert stones.not_tested.keys() == {"refuse", "secrets", "markers"}
 
 
-@pytest.mark.parametrize("game", [HighCard, HiddenEvent])
+@pytest.mark.parametrize("game", [HighCard, HiddenEvent, CardInDefault])
 def test_a_players_own_card_is_not_a_leak(game: type[HighCard]):
     report = check_game(game, matches=25)
     assert report.passed, str(report)
@@ -393,6 +414,23 @@ def test_a_mistake_is_found(game: type[Orders], code: str):
     report = check_game(game, matches=25, shorten=0)
     assert code in codes(report), str(report)
     assert not report.passed
+
+
+def test_a_game_that_handles_faults_gets_every_fault():
+    seen: set[str] = set()
+
+    class Lenient(HighCard):
+        """A bot that fails bets nothing, and plays on."""
+
+        properties = HighCard.properties.model_copy(update={"handles_faults": True})
+
+        def apply(self, turn: Turn) -> None:
+            seen.update(turn.faults.values())
+            super().apply(turn)
+
+    report = check_game(Lenient, matches=25)
+    assert not report.findings, str(report)
+    assert seen == {"timeout", "invalid", "error", "crash", "protocol", "limit_exceeded"}
 
 
 def test_a_list_of_objects_needs_no_examples():
@@ -595,6 +633,18 @@ def test_the_actions_cover_decimals_and_lists_of_objects():
     assert {item["side"] for items in orders for item in items} == {"buy", "sell"}
     longest = max(len(cast("list[Any]", action["many"])) for action in actions)
     assert 20 < longest < 1000
+
+
+def test_a_chosen_number_stays_within_its_limits():
+    rng = random.Random(1)  # noqa: S311  # reason: seeded generator for test data
+    chooser = Chooser(rng.randrange, budget=0)
+    # A value between these two ends can come out a little beyond them.
+    one = allow("a", x=number(0.29, 0.29))
+    assert all(listed_action(one, chooser)["x"] == 0.29 for _ in range(5000))
+    # 0.29 * 100 is a little less than 29.
+    cents = allow("a", x=decimal(0.29, 0.58))
+    found = {str(listed_action(cents, chooser)["x"]) for _ in range(3000)}
+    assert found == {str(n / 100) for n in range(29, 59)}
 
 
 @pytest.mark.parametrize("places", range(1, 16))
