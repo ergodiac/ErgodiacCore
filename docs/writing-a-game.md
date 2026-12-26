@@ -418,6 +418,12 @@ print(report)
 assert report.passed
 ```
 
+The same from a terminal, for a class in a file:
+
+```sh
+ergodiac check mygame.py:TakeStones --set stones=5
+```
+
 The report says what is wrong and gives the steps that show it. It also says how often each rule was
 really tested, and what was not. A pass means that no match showed a fault, not that there is none.
 
@@ -426,6 +432,7 @@ really tested, and what was not. A pass means that no match showed a fault, not 
 - If a rule uses `allow_any`, give some real actions, because the checker cannot guess the names of
   your fields: `examples=[{"kind": "orders", "orders": [{"good": "rope", "count": 1}]}]`. It tries
   them, and many changed copies of them.
+  The command reads such a list from a JSON file: `--examples actions.json`.
 - `matches=` plays more of them, and `seed=` plays others.
 - If it never finishes, one of your methods probably has a loop that never ends.
 

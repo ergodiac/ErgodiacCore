@@ -20,6 +20,8 @@ _COMMANDS = {
     "games": "list the installed games, or explain one",
     "new": "create a bot that already plays",
     "match": "play a match between bots",
+    "replay": "show a replay step by step",
+    "check": "test a game for the mistakes that are easy to make",
 }
 
 _INTERRUPTED = 130
