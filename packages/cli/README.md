@@ -11,12 +11,14 @@ ergodiac replay matches/0001                # what happened, step by step
 ergodiac check mygame.py:MyGame             # look for mistakes in a game of your own
 ```
 
+New here? Read [Your first bot](https://github.com/ergodiac/ErgodiacCore/blob/main/docs/your-first-bot.md).
+
 A bot is a folder with a `bot.py`, or one `.py` file. A game is a name, or a place such as
 `mygame.py:MyGame`. A package adds its own games in the entry point group `ergodiac.games`.
 
 `ergodiac match` keeps the replay, what each bot was sent and what it wrote in `matches/0001`. To
 look for a mistake in your bot, play that match again for your bot alone, with
-`python mybot/bot.py matches/0001/bot0.jsonl`. Then `breakpoint()` works too.
+`python -m ergodiac.sdk mybot/bot.py matches/0001/bot0.jsonl`. Then `breakpoint()` works too.
 
 Bots run as ordinary programs with your own rights, so only run bots that you trust.
 
