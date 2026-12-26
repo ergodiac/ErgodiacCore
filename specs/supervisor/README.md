@@ -104,6 +104,8 @@ only the organiser and that bot's author may see them.
   environment is passed on except what is needed to find programs, and on Windows `SystemRoot` and
   `SystemDrive`, without which many programs fail. Settings that limit numeric libraries to one thread
   are added.
+- Behind the fence a bot may have 1,024 files open, or fewer if the runner may have fewer. It can raise
+  the limit itself.
 - A command that starts with `python` or `python3` uses the Python that runs the match, on every system.
   Any other program is found through `PATH`, or in the bot's folder if its name has a `/`.
 - The bot must be able to load other files from its own folder. For Python, this rules out `-I`.
@@ -167,7 +169,7 @@ system. The replay's header records it.
 |---|---|---|---|---|
 | Time, lines and bytes | Yes | Yes | Yes | Yes |
 | All children end with the bot | Yes | Not one that leaves its process group | Yes, by a job object | Not one that leaves its process group |
-| The bots end if the runner is killed | Yes | No | Yes | No |
+| The bots end if the runner is killed | Yes | Paused ones, unless they left their process group or the runner was started with `nohup` | Yes | As on Linux without the fence |
 | Limit on memory | Yes, with children | For each process | Yes, with children | No |
 | Paused with all its children | Yes | Not one that leaves its process group | Only the bot itself | Not one that leaves its process group |
 | Limit on processes | Yes | No | Yes | No |
