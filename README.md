@@ -4,9 +4,11 @@ Ergodiac is an open-source library for running bot competitions for student soci
 Participants write a bot in Python, test it on their own computer, and enter it in a tournament.
 Organisers configure a game, or write their own.
 
-**Status: pre-alpha.** You can [write a game](docs/writing-a-game.md), check it, and
-[run a match](docs/running-a-match.md) between bots. There is no SDK for bots yet, and nothing is published
-on PyPI.
+**Want to write a bot?** Start with [Your first bot](docs/your-first-bot.md). It takes about ten minutes.
+
+**Status: pre-alpha.** You can write a bot and play it on your own computer. You can also
+[write a game](docs/writing-a-game.md), check it, and [run a match](docs/running-a-match.md) from Python.
+Nothing is published on PyPI yet.
 
 ## What is planned
 

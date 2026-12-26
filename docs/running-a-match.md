@@ -85,8 +85,8 @@ can repeat the match for their bot alone:
 python bot.py < bot0.jsonl
 ```
 
-A bot that uses `ergodiac.sdk` also takes the file as an argument: `python bot.py bot0.jsonl`. The keyboard is
-then free for `breakpoint()`.
+If the bot uses `ergodiac.sdk`, `python -m ergodiac.sdk bot.py bot0.jsonl` does the same without a time limit. The
+keyboard is then free for `breakpoint()`.
 
 ## Look at a replay
 
