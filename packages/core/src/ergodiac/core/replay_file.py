@@ -196,6 +196,12 @@ def _check_values(record: Record, header: Header) -> None:
         if any(fault.seat is not None and fault.seat >= players for fault in record.faults):
             message = "a fault names a seat that is not in the match"
             raise ReplayError(message)
+        if any(action.seat >= players for action in record.last_actions or ()):
+            message = "last_actions names a seat that is not in the match"
+            raise ReplayError(message)
+        if record.last_actions is not None and header.audience.kind != "organiser":
+            message = "a published copy holds last_actions"
+            raise ReplayError(message)
     elif isinstance(record, Seeds) and not (header.audience.kind == "organiser" or header.revealed):
         message = "a copy that is not revealed holds seeds"
         raise ReplayError(message)
@@ -260,6 +266,16 @@ class ReplayWriter:
     ) -> None:
         self._file.close()
 
+    @property
+    def bytes_left(self) -> int:
+        """How many bytes the steps may still use."""
+        return self._max_bytes - self._bytes
+
+    @property
+    def values_left(self) -> int:
+        """How many `,`, `[` and `{` bytes the steps may still use."""
+        return MAX_TOTAL_VALUES - 2 * MAX_VALUES - self._values
+
     def write(self, step: Step) -> None:
         """Add a step.
 
@@ -300,11 +316,11 @@ class ReplayWriter:
         text = json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
         line = text.encode() + b"\n"
         values = _check_size(line, self._max_line)
-        if max_bytes is not None and self._bytes + len(line) > max_bytes:
+        if max_bytes is not None and len(line) > self.bytes_left:
             message = f"the replay would be larger than its limit of {max_bytes} bytes"
             raise ReplayError(message)
         # Like the bytes, the values keep room for the ending.
-        if max_bytes is not None and self._values + values > MAX_TOTAL_VALUES - 2 * MAX_VALUES:
+        if max_bytes is not None and values > self.values_left:
             message = f"the replay would have more values than its limit of {MAX_TOTAL_VALUES}"
             raise ReplayError(message)
         _ = _parse(line, _load(line))  # Never write what cannot be read, such as very deep nesting.

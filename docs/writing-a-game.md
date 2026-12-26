@@ -230,20 +230,29 @@ Sums are then exact.
 | `turn.forfeits` | The players who are out of the match from now on |
 | `turn.faults` | The players whose bot failed, and how. Always empty unless you set `handles_faults` |
 
+A fourth field, `turn.busy`, names the players in `faults` whose bot was still busy with an earlier request.
+
 **Every game must deal with forfeits**, and you decide how they are punished. In a game for two, the
 other player usually wins. In a larger one, play may go on without them. In a game for one, give a
 score that is no better than doing nothing. Several players can forfeit in the same step, even all of
 them. If `apply` keeps them, as in `self.out |= turn.forfeits`, then `to_act` and `is_over` can use it.
 
 When a bot is late, crashes or sends an illegal action, the competition's settings normally decide:
-the library uses a default action, or the player forfeits. Your game sees only the result. The
+the library uses a default action, or the player forfeits. Your game sees only the result.
+[The rules for a match](../specs/match/README.md) say which failures lead to a forfeit. The
 default action is the first legal one, with the lowest value in each field. Replace
 `default_action(seat)` if that is a bad choice, or return `None` if there is no safe one. The player
 then forfeits.
 
 If your rules have their own penalty for a failed bot, set `handles_faults=True` in the properties.
 `turn.faults` then holds `timeout`, `invalid`, `crash`, `protocol` or `limit_exceeded` for that
-player, and `apply` decides what happens.
+player, and `apply` decides what happens. The library then forfeits nobody, so say when a player is
+out. Two things are easy to miss:
+
+- A bot that is still busy with one late answer also misses the requests that follow. Your game gets
+  a `timeout` for each of them, and `turn.busy` holds the player each time except the first. If one slow
+  answer should cost only one penalty, skip the players in `turn.busy`.
+- A bot that crashed is never started again. Your game gets a `crash` at each later request.
 
 ## Events
 
@@ -314,11 +323,13 @@ Outcome(scores=(3, -1), reason="all_rounds_played")
 | `min_players`, `max_players` | How many can play |
 | `higher_score_wins` | `True` unless a low score is better |
 | `handles_faults` | `True` if `apply` has its own rule for a failed bot |
+| `background_thinking` | `True` if a bot may go on thinking while it is not being asked. Otherwise it is paused |
 | `max_steps` | When play stops. The default is 10,000 |
 | `max_step_ms` | The time that your code may take for one step. The default is 1000 |
 | `max_bytes` | The most data that your game may send for one step. The default is 262,144 |
 
-A game that breaks a rule or a limit voids the match, and no bot is blamed.
+A game that breaks a rule or a limit voids the match, and no bot is blamed. `max_step_ms` counts
+processor time. A game that waits, such as for a file, may take ten times as long in all.
 
 You can also set `Observation` to a class based on `OutputModel`. Each observation is then checked
 against it, and its format is published, which helps the authors of bots.

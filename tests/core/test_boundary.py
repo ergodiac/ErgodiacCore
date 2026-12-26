@@ -13,7 +13,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 from take_stones import TakeStones
 
-from ergodiac.core.boundary import ConfigError, GameError, Host, Reply
+from ergodiac.core.boundary import ConfigError, GameError, Host, RefuseError, Reply
 from ergodiac.core.hidden import check, hidden
 from ergodiac.core.legal import Violation
 from ergodiac.core.local import GameSide, connect
@@ -119,6 +119,7 @@ def ended(**changes: object) -> dict[str, object]:
             happened(payload={"$hidden": {"visible_to": [2], "value": CARD}}),
             "not in a match of 2",
         ),
+        (happened(payload=MARKER), "mark the values in an event's payload"),
         # Numbers in places of their own.
         (choice({"min": 0, "max": 2**53}), "legal actions are wrong: integers"),
         ({**POSITION, "draws": [{"stream": "a", "op": "b", "args": [2**60], "value": 1}]}, "draw"),
@@ -329,12 +330,14 @@ def test_a_step_asks_about_a_free_action_unless_the_game_accepted_it():
     "answer",
     [b"x", {}, {"reason": 1}, {"reason": ""}, {"reason": "x" * 300_000}, {"reason": False}],
 )
-def test_a_bad_reason_ends_the_match(answer):
-    host = started(answer, END, first={**POSITION, "requests": [FREE]})
-    with pytest.raises(GameError):
+def test_after_a_bad_reason_the_match_can_go_on_without_the_action(answer):
+    end = ended(forfeits=[0])
+    host = started(answer, answer, end, first={**POSITION, "requests": [FREE]})
+    with pytest.raises(RefuseError):
         _ = host.problem(0, {"kind": "take"})
-    with pytest.raises(RuntimeError, match="no match is running"):
-        _ = host.step([OUT])
+    with pytest.raises(RefuseError):  # It was not accepted, so the game is asked again.
+        _ = host.step([Reply(seat=0, action={"kind": "take"})])
+    assert host.step([OUT]).over
 
 
 def test_a_lost_game_ends_the_match():
@@ -376,6 +379,13 @@ def test_a_reply_is_exactly_one_thing(fields):
         _ = Reply(seat=0, **fields)
 
 
+@pytest.mark.parametrize("fields", [{"action": {}}, {"forfeit": True}])
+def test_only_a_fault_can_be_busy(fields):
+    assert Reply(seat=0, fault="timeout", busy=True).busy
+    with pytest.raises(ValueError, match="only a fault"):
+        _ = Reply(seat=0, busy=True, **fields)
+
+
 def test_a_fault_reaches_a_game_that_handles_them():
     seen: list[bytes] = []
     left = [{**ABOUT, "handles_faults": True}, POSITION, END]
@@ -386,9 +396,9 @@ def test_a_fault_reaches_a_game_that_handles_them():
 
     host = Host(exchange, {})
     _ = host.start(2, SEED)
-    assert host.step([Reply(seat=0, fault="timeout")]).over
+    assert host.step([Reply(seat=0, fault="timeout", busy=True)]).over
     assert json.loads(seen[-1])["replies"] == [
-        {"seat": 0, "action": None, "fault": "timeout", "forfeit": False}
+        {"seat": 0, "action": None, "fault": "timeout", "forfeit": False, "busy": True}
     ]
 
 
