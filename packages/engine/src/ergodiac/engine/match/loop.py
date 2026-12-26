@@ -28,11 +28,11 @@ from ergodiac.core.replay import (
 )
 from ergodiac.core.replay_file import ReplayWriter
 from ergodiac.core.seeds import MasterSeed
-from ergodiac.engine import __version__
 from ergodiac.engine.match.player import Answer, MachineError, Player
 from ergodiac.engine.match.room import Room
 from ergodiac.engine.match.settings import MatchSettings
 from ergodiac.engine.supervisor.facts import Supervisor
+from ergodiac.engine.version import __version__
 
 __all__ = ["GRACE_MS", "MatchReport", "play_match"]
 
