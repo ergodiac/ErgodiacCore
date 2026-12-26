@@ -1,0 +1,398 @@
+"""The fence on Linux. Each protection must hold, and the trial must notice one that does not."""
+
+import json
+import os
+import re
+import struct
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+from scripted import MS
+from test_supervisor import SOON, fact, odd
+
+from ergodiac.engine.supervisor import (
+    BotProgram,
+    Fence,
+    FenceError,
+    Limits,
+    ProcessSupervisor,
+    Protections,
+)
+from ergodiac.engine.supervisor.seccomp import CALLS, make_filter
+
+HERE = Path(__file__).parent
+LIMITS = Limits(memory_bytes=300 << 20, processes=16)
+
+
+def usable():
+    """Say why there is no fence here, or nothing. In CI on Linux there must be one."""
+    if sys.platform != "linux":
+        return "the fence needs Linux"
+    if "ERGODIAC_NEEDS_FENCE" in os.environ:
+        return ""
+    try:
+        launched = Fence().launch(BotProgram(("python", "-c", ""), HERE), Limits(), 0)
+    except OSError as error:
+        return str(error)
+    _, log = launched.process.communicate(timeout=30)
+    launched.end()
+    launched.close()
+    return log.decode()
+
+
+WHY_NOT = usable()
+fenced = pytest.mark.skipif(bool(WHY_NOT), reason=f"no fence here: {WHY_NOT}")
+
+
+@pytest.fixture(scope="module")
+def fence():
+    return Fence()
+
+
+class Running:
+    def __init__(self, fence, *programs, limits=LIMITS):
+        self.supervisor = ProcessSupervisor(programs, fence, limits)
+
+    def __enter__(self):
+        return self.supervisor, *self.supervisor.start()
+
+    def __exit__(self, *_):
+        self.supervisor.stop(0)
+        for bot in self.supervisor._bots:
+            assert bot.wait_gone(0)
+            assert not any(thread.is_alive() for thread in bot._threads)
+
+
+def units(runner=None):
+    pattern = f"ergodiac-{runner or os.getpid()}-*"
+    command = ["systemctl", "--user", "list-units", pattern, "--all"]
+    return subprocess.run([*command, "--no-legend"], capture_output=True, check=True).stdout
+
+
+# The whole.
+
+
+@fenced
+def test_every_protection_holds(fence):
+    assert fence.problems == {}
+    assert fence.protections.missing() == []
+
+
+@fenced
+def test_only_what_is_asked_for_is_promised(fence):
+    def missing(count, limits):
+        return ProcessSupervisor([odd("echo")] * count, fence, limits).protections.missing()
+
+    assert missing(2, LIMITS) == []
+    assert missing(2, None) == ["memory", "processes"]
+    assert missing(fence.cores + 1, LIMITS) == ["own_core"]
+
+
+@fenced
+def test_nothing_is_left_in_the_system(fence):
+    with Running(fence, odd("echo"), odd("exit", 3)) as (supervisor, bot, _):
+        bot.send(b"x\n", asks=True)
+        assert fact(supervisor, bot).line == b"x"
+        assert b"ergodiac-" in units()
+    until = time.monotonic() + SOON / 1000
+    while units() and time.monotonic() < until:
+        time.sleep(0.02)
+    assert units() == b""
+
+
+# The same promises as without a fence.
+
+
+@fenced
+def test_a_bot_talks_through_the_fence(fence):
+    with Running(fence, odd("echo")) as (supervisor, bot):
+        bot.send(b"one\n", asks=True)
+        assert fact(supervisor, bot).line == b"one"
+        bot.pause()
+        bot.send(b"two\n", asks=True)
+        used = bot.cpu_ns
+        assert fact(supervisor, bot, 200).kind == "timeout"
+        assert (bot.cpu_ns or 0) - (used or 0) < 5 * MS
+        assert used
+        bot.resume()
+        assert fact(supervisor, bot).line == b"two"
+        assert supervisor.stop(SOON) == [False]
+
+
+@fenced
+def test_a_paused_bot_can_be_ended(fence):
+    with Running(fence, odd("echo")) as (supervisor, bot):
+        bot.send(b"one\n", asks=True)
+        assert fact(supervisor, bot).line == b"one"
+        bot.pause()
+        bot.end()
+        assert fact(supervisor, bot).kind == "exited"
+
+
+@fenced
+def test_the_exit_code_comes_through(fence):
+    with Running(fence, odd("exit", 3)) as (supervisor, bot):
+        assert fact(supervisor, bot).line == b"bye"
+        assert fact(supervisor, bot).detail == "it ended with code 3"
+
+
+@fenced
+def test_too_much_memory_is_reported(fence):
+    with Running(fence, odd("hungry")) as (supervisor, bot):
+        assert fact(supervisor, bot).line == b"ready"
+        bot.send(b"eat\n", asks=True)
+        found = fact(supervisor, bot)
+        assert (found.kind, found.detail) == ("limit_exceeded", "it used too much memory")
+
+
+@fenced
+def test_a_bot_that_makes_programs_without_end_harms_nobody(fence):
+    bomb = "import os\nwhile True:\n try: os.fork()\n except OSError: pass"
+    with Running(fence, BotProgram(("python", "-c", bomb), HERE), odd("echo")) as (
+        supervisor,
+        _,
+        other,
+    ):
+        for _ in range(20):
+            other.send(b"x\n", asks=True)
+            assert fact(supervisor, other).kind == "reply"
+            time.sleep(0.02)
+
+
+@fenced
+def test_a_bot_sees_only_its_own_folder(fence, tmp_path):
+    (tmp_path / "helper.py").write_text("name = 'helper'")
+    (tmp_path / "bot.py").write_text(
+        "import helper, json, os, sys\n"
+        "print(json.dumps([helper.name, os.getcwd(), sorted(os.listdir('/')), sys.version_info[:2],"
+        " os.listdir('/tmp')]), flush=True)\n"
+    )
+    with Running(fence, BotProgram(("python", "bot.py"), tmp_path)) as (supervisor, bot):
+        name, folder, root, version, temporary = json.loads(fact(supervisor, bot).line)
+    assert (name, folder, temporary) == ("helper", "/bot", [])
+    assert set(root) <= {"bot", "python", "usr", "lib", "lib64", "bin", "dev", "tmp"}
+    assert version == list(sys.version_info[:2])
+
+
+# Bots and fences that do not start.
+
+
+@fenced
+@pytest.mark.parametrize("command", ["no-such-program", "./missing"])
+def test_a_missing_program_is_the_bots_fault(fence, command):
+    with Running(fence, BotProgram((command,), HERE)) as (supervisor, bot):
+        found = fact(supervisor, bot)
+        assert (found.kind, found.by_bot) == ("not_started", True)
+
+
+@fenced
+def test_a_broken_fence_is_not_the_bots_fault(tmp_path):
+    broken = Fence(shown={"/data": tmp_path / "missing"})
+    with Running(broken, odd("echo")) as (supervisor, bot):
+        found = fact(supervisor, bot)
+        assert (found.kind, found.by_bot) == ("not_started", False)
+        assert "missing" in found.detail
+    assert set(broken.problems) == set(Protections().missing())
+
+
+@fenced
+def test_a_missing_tool_is_explained(monkeypatch, tmp_path):
+    fence = Fence()
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(FenceError):
+        fence.launch(odd("echo"), LIMITS, 0)
+    assert set(fence.problems) == set(Protections().missing())
+
+
+@fenced
+@pytest.mark.parametrize(
+    "end", ["sys.exit(0)", "sys.exit(1)", "os.abort()", "os.closerange(0, 99); os._exit(1)"]
+)
+def test_a_bot_cannot_blame_the_fence_for_its_end(fence, end):
+    # The match would then be void, and the bot would have escaped its loss.
+    code = f"import os, sys; os.write(2, b'bwrap: cannot make the fence'); {end}"
+    with Running(fence, BotProgram(("python", "-c", code), HERE)) as (supervisor, bot):
+        assert fact(supervisor, bot).kind == "exited"
+        assert bot.take_log().startswith(b"bwrap: ")
+
+
+@fenced
+def test_the_bots_end_when_the_runner_is_killed():
+    code = """
+import sys, time
+from pathlib import Path
+from ergodiac.engine.supervisor import BotProgram, Fence, ProcessSupervisor
+clings = "import ctypes, time; ctypes.CDLL(None).prctl(1, 0); print(1, flush=True); time.sleep(60)"
+bot = BotProgram(("python", "-c", clings), Path(sys.argv[1]))
+supervisor = ProcessSupervisor([bot, bot], Fence())
+bots = supervisor.start()
+for bot in bots:
+    while bot.poll(supervisor.now() + 10**10) is None:
+        time.sleep(0.01)
+bots[0].pause()
+print("ready", flush=True)
+time.sleep(60)
+"""
+    runner = subprocess.Popen([sys.executable, "-c", code, str(HERE)], stdout=subprocess.PIPE)
+    with runner:
+        assert runner.stdout is not None
+        assert runner.stdout.readline() == b"ready\n"
+        assert units(runner.pid).count(b".scope") >= 2
+        runner.kill()
+    until = time.monotonic() + SOON / 1000
+    while units(runner.pid) and time.monotonic() < until:
+        time.sleep(0.02)
+    assert units(runner.pid) == b""
+
+
+# The trial has to notice a hole.
+
+
+def without(*options):
+    def changed(self, folder, original=Fence._options):
+        kept = list(original(self, folder))
+        for option in options:
+            at = kept.index(option)
+            del kept[at]
+        return kept
+
+    return changed
+
+
+@fenced
+@pytest.mark.parametrize(
+    ("options", "protection"),
+    [
+        (["--unshare-net"], "no_network"),
+        (["--die-with-parent"], "ends_with_runner"),
+        (["--clearenv"], "runner_hidden"),
+        (["--unshare-pid"], "runner_hidden"),
+    ],
+)
+def test_a_missing_option_is_noticed(monkeypatch, options, protection):
+    monkeypatch.setattr(Fence, "_options", without(*options))
+    monkeypatch.setattr("ergodiac.engine.supervisor.trial._SECONDS", 3)
+    assert protection in Fence().problems
+
+
+@fenced
+def test_a_bot_that_could_outlive_its_runner_is_noticed(monkeypatch):
+    def changed(self, folder, original=Fence._options):
+        return ["--as-pid-1", *original(self, folder)]
+
+    monkeypatch.setattr(Fence, "_options", changed)
+    monkeypatch.setattr("ergodiac.engine.supervisor.trial._SECONDS", 3)
+    assert "ends_with_runner" in Fence().problems
+
+
+@fenced
+def test_a_folder_that_shows_too_much_is_noticed():
+    assert "files_hidden" in Fence(shown={str(Path.home()): Path.home()}).problems
+
+
+@fenced
+def test_a_missing_filter_is_noticed(monkeypatch):
+    allow_all = struct.pack("=HBBI", 0x06, 0, 0, 0x7FFF0000)
+    monkeypatch.setattr("ergodiac.engine.supervisor.fence.make_filter", lambda: allow_all)
+    problems = Fence().problems
+    assert {"own_core", "runner_hidden", "no_network"} <= set(problems)
+    assert "keyctl" in problems["runner_hidden"]
+
+
+@fenced
+def test_a_missing_limit_is_noticed(monkeypatch):
+    monkeypatch.setattr("ergodiac.engine.supervisor.trial._LIMITS", Limits())
+    assert set(Fence().problems) == {"memory", "processes"}
+
+
+@fenced
+def test_what_a_killed_runner_left_is_removed():
+    gone = subprocess.Popen([sys.executable, "-c", ""])
+    gone.wait()
+    unit = f"ergodiac-{gone.pid}-0123456789abcdef.scope"
+    command = ["systemd-run", "--user", "--scope", "--quiet", f"--unit={unit}", "sleep", "60"]
+    left = subprocess.Popen(command)
+    show = ["systemctl", "--user", "is-active", unit]
+    until = time.monotonic() + SOON / 1000
+    while subprocess.run(show, capture_output=True, check=False).stdout != b"active\n":
+        assert time.monotonic() < until
+        time.sleep(0.02)
+    Fence()._sweep()
+    assert left.wait(SOON / 1000) != 0
+
+
+def test_only_the_group_of_a_bot_is_ever_written_to():
+    from ergodiac.engine.supervisor.fence import _Fenced  # noqa: PLC0415  # reason: not on Windows
+
+    for name in ("app.slice", "t3.scope", "ergodiac-1.service", ""):
+        with pytest.raises(ValueError, match="not the group of a bot"):
+            _Fenced(None, Path("/sys/fs/cgroup") / name, -1)  # pyright: ignore[reportArgumentType]  # reason: never used
+
+
+# The filter.
+
+
+@pytest.mark.parametrize(("system", "column"), [("x86_64", 0), ("aarch64", 1)])
+def test_the_numbers_of_the_calls_are_those_of_the_kernel(system, column):
+    header = Path(f"/usr/include/{system}-linux-gnu/asm/unistd_64.h")
+    if not header.exists():
+        pytest.skip("the kernel's header for this processor is not installed")
+    known = dict(re.findall(r"#define __NR_(\w+)\s+(\d+)", header.read_text()))
+    assert {name: str(numbers[column]) for name, numbers in CALLS.items()} == {
+        name: known[name] for name in CALLS
+    }
+
+
+def judge(program, system, number, first=0, second=0):
+    """Run the filter as the kernel does."""
+    data = struct.pack("=IIQQQ", number, system, 0, first, second)
+    steps = list(struct.iter_unpack("=HBBI", program))
+    at = value = 0
+    while True:
+        code, yes, no, constant = steps[at]
+        at += 1
+        if code == 0x20:
+            [value] = struct.unpack_from("=I", data, constant)
+        elif code == 0x06:
+            return constant
+        else:
+            holds = {
+                0x15: value == constant,
+                0x35: value >= constant,
+                0x45: bool(value & constant),
+            }[code]
+            at += yes if holds else no
+
+
+@pytest.mark.parametrize(
+    ("machine", "system", "column"), [("x86_64", 0xC000003E, 0), ("aarch64", 0xC00000B7, 1)]
+)
+def test_what_the_filter_decides(machine, system, column):
+    allow, refuse, unknown, kill = 0x7FFF0000, 0x00050001, 0x00050026, 0x80000000
+    program = make_filter(machine)
+
+    def result(name, *arguments):
+        return judge(program, system, CALLS[name][column], *arguments)
+
+    special = {"clone", "clone3", "ioctl", "socket", "socketpair"}
+    assert {result(name) for name in CALLS if name not in special} == {refuse}
+    assert result("clone3") == unknown
+    # A thread, an ordinary child, and a child with its own view of the system.
+    assert [result("clone", f) for f in (0x3D0F00, 0x1200011, 0x10000011)] == [allow, allow, refuse]
+    assert [result("socket", family) for family in (1, 2, 10, 16, 40)] == [allow] + [refuse] * 4
+    assert [result("socketpair", family) for family in (1, 2)] == [allow, refuse]
+    assert [result("ioctl", 0, c) for c in (0x5401, 0x5412, 0x541C)] == [allow, refuse, refuse]
+    # The kernel looks at 32 bits of these arguments, so the others must not hide anything.
+    assert result("ioctl", 0, 0x1_0000_5412) == refuse
+    used = {numbers[column] for numbers in CALLS.values()}
+    assert {judge(program, system, n) for n in range(500) if n not in used} == {allow}
+    assert judge(program, system, 0x40000000 + 1) == refuse
+    assert judge(program, 0x40000003, 1) == kill
+
+
+def test_an_unknown_processor_is_refused():
+    with pytest.raises(OSError, match="does not know the system calls of mystery"):
+        make_filter("mystery")

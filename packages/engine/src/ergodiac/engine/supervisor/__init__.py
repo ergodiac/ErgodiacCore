@@ -4,6 +4,7 @@ The rules are in `specs/supervisor/README.md`. The match loop decides what a fac
 """
 
 from ergodiac.engine.supervisor.facts import Bot, Fact, FactKind, Supervisor
+from ergodiac.engine.supervisor.fence import Fence, FenceError
 from ergodiac.engine.supervisor.launch import (
     BotProgram,
     Launched,
@@ -19,6 +20,8 @@ __all__ = [
     "BotProgram",
     "Fact",
     "FactKind",
+    "Fence",
+    "FenceError",
     "Launched",
     "Launcher",
     "Limits",
