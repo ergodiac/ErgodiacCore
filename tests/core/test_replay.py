@@ -474,6 +474,9 @@ def example_secret():
     }
 
 
+ACTION = {"seat": 1, "request_id": 1, "status": "ok", "action": {"kind": "a"}}
+
+
 def simple(number=0, **fields) -> Step:
     return Step.model_validate({"step": number, "state": {}, "over": False} | fields)
 
@@ -522,6 +525,34 @@ def test_a_full_replay_can_still_be_finished():
         writer.finish(record(Result, status="void", outcome=None))
     replay = load(file.data)
     assert (replay.verdict, len(replay.steps)) == ("complete", 1)
+
+
+def test_a_writer_says_how_much_room_is_left():
+    file = Kept()
+    writer = ReplayWriter(file, record(Header, **HEADER), max_bytes=5000)
+    size, values = writer.bytes_left, writer.values_left
+    before = len(file.getvalue())
+    assert size == 5000 - before
+    writer.write(simple(state=[1, 2, 3]))
+    line = file.getvalue()[before:]
+    assert writer.bytes_left == size - len(line)
+    assert writer.values_left == values - sum(map(line.count, (b",", b"[", b"{")))
+
+
+@pytest.mark.parametrize("reveal", [False, True])
+def test_what_a_game_failed_on_is_only_for_the_organiser(reveal):
+    source = read_replay(EXAMPLE)
+    result = record(
+        Result, status="void", outcome=None, stopped="step_limit", last_actions=[ACTION]
+    )
+    full = load(save(replace(source, result=result)))
+    assert full.result == result
+    copy = publish(full, SPECTATOR, reveal=reveal, seeds=False).result
+    assert copy is not None
+    assert (copy.last_actions, copy.stopped) == (None, "step_limit")
+    writer = ReplayWriter(Kept(), record(Header, **HEADER, audience={"kind": "spectator"}))
+    with pytest.raises(ReplayError, match="holds last_actions"):
+        writer.finish(result)
 
 
 def test_many_lines_cannot_add_up_to_too_many_values():
@@ -584,6 +615,7 @@ def test_the_exact_size_limit_of_a_writer():
         {"outcome": {"scores": [1, 0], "reason": "done"}},
         {"outcome": {"scores": [1, 0, 0, 0], "reason": "done"}},
         {"outcome": None, "faults": [{"seat": 3, "code": "crash"}]},
+        {"outcome": None, "last_actions": [{**ACTION, "seat": 3}]},
     ],
 )
 def test_a_result_fits_the_players(bad):

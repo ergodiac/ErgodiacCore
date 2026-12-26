@@ -41,6 +41,8 @@ class Properties(InputModel):
         handles_faults: Whether the game has its own rule for a bot that is late, crashes or sends
             an illegal action. If so, `Turn.faults` names the bot and `apply` decides what happens.
             If not, the competition's settings decide.
+        background_thinking: Whether a bot may go on computing while it is not being asked. If not,
+            it is paused, so it never works on information that is out of date.
         max_steps: Play stops after this many steps, and `outcome` scores the position as it stands.
         max_step_ms: The time that the game itself may take for one step, in milliseconds. A game
             that is slower voids the match.
@@ -54,6 +56,7 @@ class Properties(InputModel):
     max_players: Annotated[int, Field(le=1000)]
     higher_score_wins: bool = True
     handles_faults: bool = False
+    background_thinking: bool = False
     max_steps: Annotated[int, Field(ge=1, le=1_000_000)] = 10_000
     max_step_ms: Annotated[int, Field(ge=1)] = 1000
     max_bytes: Annotated[int, Field(ge=1, le=1 << 20)] = 1 << 18
@@ -81,11 +84,15 @@ class Turn:
         faults: The players whose bot failed, and how: `timeout`, `invalid`, `crash`, `protocol` or
             `limit_exceeded`. Always empty unless the game sets `handles_faults`.
         forfeits: The players who are out of the match from now on. They must not be asked again.
+        busy: The players in `faults` whose bot was still busy with an earlier request when it was
+            asked. One slow answer can make a bot miss several requests in a row, and this is how to
+            tell them from the first.
     """
 
     actions: dict[int, Action] = field(default_factory=dict)
     faults: dict[int, str] = field(default_factory=dict)
     forfeits: frozenset[int] = frozenset()
+    busy: frozenset[int] = frozenset()
 
 
 @final

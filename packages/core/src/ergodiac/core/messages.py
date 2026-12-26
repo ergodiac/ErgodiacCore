@@ -101,6 +101,10 @@ class Hello(OutputModel):
         observation: `complete` if each request repeats everything the player may know. `recent` if
             the engine also sends what happened in the game since the player's last request.
             Notices from the engine itself come either way.
+        paused: Whether the bot is stopped while it is not being asked, or None if the engine did
+            not say.
+        max_steps: Play stops after this many steps, and the position is scored as it stands.
+        higher_score_wins: Whether a higher score is better.
     """
 
     type: Literal["hello"] = "hello"
@@ -113,6 +117,9 @@ class Hello(OutputModel):
     config: JsonObject
     clock: ClockRecord
     observation: Annotated[str, Field(examples=["complete", "recent"])]
+    paused: bool | None = None
+    max_steps: Annotated[int, Field(ge=1)] | None = None
+    higher_score_wins: bool | None = None
 
 
 class Act(OutputModel):
@@ -120,13 +127,13 @@ class Act(OutputModel):
 
     Attributes:
         type: The name of the message.
-        id: The request's number, which increases within the match. The reply repeats it.
+        id: The request's number, counted for this bot alone. The reply repeats it.
         step: The step of the match. Requests in the same step are answered at the same time.
         phase: The game's name for this part of the turn.
         observation: What the player sees.
         legal: The actions that are legal now.
         time_ms: The allowance for this move.
-        bank_ms: What is left of the extra time for the match.
+        bank_ms: What is left of the extra time for the match, rounded down.
     """
 
     type: Literal["act"] = "act"
@@ -276,12 +283,17 @@ def encode(
 
     Raises:
         ValueError: If the line would be too long, or the message holds data that other languages
-            cannot read, such as infinity or an integer beyond 2**53 - 1.
+            cannot read, such as infinity or an integer beyond 2**53 - 1. Also if it holds a marker
+            for a hidden value, which must be masked before it is sent.
     """
     # `type` is a default, so it counts as not set.
     data = {"type": message.type, **message.model_dump(mode="json", exclude_unset=True)}
     # The models check this too, but the objects inside them can be changed later.
     text = json.dumps(check_json(data), separators=(",", ":"), allow_nan=False)
+    # A quotation mark inside a string is escaped, so this can only be a key.
+    if '"$hidden":' in text:
+        error = "the message holds a hidden value"
+        raise ValueError(error)
     line = text.encode() + b"\n"
     if len(line) > max_bytes:
         error = f"the message has {len(line)} bytes, which is more than {max_bytes}"

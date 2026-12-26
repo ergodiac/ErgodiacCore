@@ -70,6 +70,18 @@
           "default": null,
           "description": "The explanation that the bot was given."
         },
+        "busy": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Whether the bot was still busy with an earlier request when it was asked. Only a game that handles faults is told, so only its replays say it."
+        },
         "wall_ns": {
           "anyOf": [
             {
@@ -744,7 +756,7 @@
       "description": "A question that a player must answer next.",
       "properties": {
         "request_id": {
-          "description": "The request's number.",
+          "description": "The request's number, counted for each player alone.",
           "type": "integer"
         },
         "seat": {
@@ -813,7 +825,7 @@
         },
         "faults": {
           "default": [],
-          "description": "What went wrong.",
+          "description": "What went wrong and changed the course of the match.",
           "items": {
             "$ref": "#/$defs/Fault"
           },
@@ -826,6 +838,34 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "stopped": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ergodiac__core__replay__Name",
+              "description": "Known: step_limit, replay_full."
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Why the match was stopped early, if it was."
+        },
+        "last_actions": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ActionRecord"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "If the game failed, what it was sent last. Without this, nobody could repeat the failure, because the step was never finished."
         }
       },
       "required": [

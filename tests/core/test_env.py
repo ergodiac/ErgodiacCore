@@ -363,7 +363,9 @@ def test_a_fault_reaches_apply():
     host = connect(game(**members))
     [request] = host.start(2, SEED).requests
     _ = host.step([Reply(seat=request.seat, fault="limit_exceeded")])
+    _ = host.step([Reply(seat=request.seat, fault="timeout", busy=True)])
     assert (seen[0].actions, seen[0].faults) == ({}, {request.seat: "limit_exceeded"})
+    assert (seen[0].busy, seen[1].busy) == (frozenset(), {request.seat})
 
 
 # The helpers for legal actions.
