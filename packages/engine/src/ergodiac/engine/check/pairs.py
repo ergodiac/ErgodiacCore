@@ -77,9 +77,8 @@ class _View:
     Attributes:
         state: The state as the player may see it.
         asked: Whether they are asked to act.
-        question: The question. A player is not told the default action, so it is not in here.
-        default: The default action. The runner may play it for them, so it must not depend on a
-            secret.
+        question: The question, without the default action.
+        default: The default action, which the request names.
         events: The events, and the reason and details of the result, which are published.
         score: Their own score at the end. It may depend on secrets, and it tells them something.
     """
@@ -329,12 +328,7 @@ class _Pair:
                 b = changed[seat] = a if old is new else _view(new, seat)
             shown = a.state == b.state
             if player.rule == "markers":
-                player.same = (a.asked, a.question, a.events, a.score) == (
-                    b.asked,
-                    b.question,
-                    b.events,
-                    b.score,
-                )
+                player.same = replace(a, state="") == replace(b, state="")
                 if player.same:
                     self._compare_state(player, shown=shown, asked=a.asked, over=old.over)
                     if differ and (a.asked or old.over):

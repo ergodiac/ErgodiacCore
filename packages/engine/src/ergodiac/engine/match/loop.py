@@ -372,6 +372,8 @@ class _Match:
                 time_ms=allowance,
                 bank_ms=self._players[request.seat].bank_ms,
             )
+            if request.default is not None:
+                act = act.model_copy(update={"default": request.default})
             try:
                 lines[request.seat] = encode(act)
             except ValueError as error:

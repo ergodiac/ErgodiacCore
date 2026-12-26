@@ -81,8 +81,8 @@ class Turn:
     Attributes:
         actions: The action of each player who has one. It is always legal. It may be the default
             action, if the bot failed and the competition's settings say so.
-        faults: The players whose bot failed, and how: `timeout`, `invalid`, `crash`, `protocol` or
-            `limit_exceeded`. Always empty unless the game sets `handles_faults`.
+        faults: The players whose bot failed, and how: `timeout`, `invalid`, `error`, `crash`,
+            `protocol` or `limit_exceeded`. Always empty unless the game sets `handles_faults`.
         forfeits: The players who are out of the match from now on. They must not be asked again.
         busy: The players in `faults` whose bot was still busy with an earlier request when it was
             asked. One slow answer can make a bot miss several requests in a row, and this is how to

@@ -64,8 +64,8 @@ engine                              bot
 ```
 
 The bot runs for the whole match, so it can load a model once and remember what it has seen. It must
-write only in answer to `hello` and `act`, except that it may send `error` at any time. If its input
-closes, the match is over for it and it must exit, even if no `end` came.
+write only in answer to `hello` and `act`, except that it may send an `error` without an `id` at any
+time. If its input closes, the match is over for it and it must exit, even if no `end` came.
 
 ## Messages from the engine
 
@@ -112,12 +112,16 @@ cases. The bot must remember what it needs from them.
 | `phase` | string | The game's name for this part of the turn. |
 | `observation` | object | What the player sees. The game documents it. |
 | `legal` | list | The actions that are legal now. It is never empty. |
+| `default` | object, optional | A legal action that the game takes as a safe choice. It is left out if the game names none. |
 | `time_ms` | integer | The allowance for this move. |
 | `bank_ms` | integer | What is left in the bank, rounded down. |
 
 ```json
-{"type":"act","id":1,"step":0,"phase":"bid","observation":{"round":1,"hand":[3,7,9],"coins":5},"legal":[{"kind":"pass"},{"kind":"bid","fields":{"amount":{"min":1,"max":5},"card":{"options":[3,7,9]}}}],"time_ms":200,"bank_ms":2000}
+{"type":"act","id":1,"step":0,"phase":"bid","observation":{"round":1,"hand":[3,7,9],"coins":5},"legal":[{"kind":"pass"},{"kind":"bid","fields":{"amount":{"min":1,"max":5},"card":{"options":[3,7,9]}}}],"default":{"kind":"pass"},"time_ms":200,"bank_ms":2000}
 ```
+
+A bot can send `default` back as its answer when it has nothing better. When a bot fails, most games
+use the same action in place of the bot's own. A game with its own rule for failures may do otherwise.
 
 Each entry of `legal` has a `kind`, and allows an action with that `kind` and exactly the entry's
 `fields`. An entry without `fields` allows only the `kind`. One `kind` can have several entries, and
@@ -218,13 +222,26 @@ a library. They count towards the [limit on lines](#failures).
 
 | Field | Type | Meaning |
 |---|---|---|
+| `id` | integer or null, optional | The `id` of the `act` that the bot has no action for. `null` means the same as leaving it out. |
 | `message` | string | What went wrong, up to 1,000 characters. |
+
+There are two kinds of failure:
+
+- **With `id`:** the bot's code failed on this request. The bot plays no move for it, but goes on. This
+  answers the request as an `action` does, and costs one `error` [failure](#failures).
+- **Without `id`:** the bot cannot go on. The engine treats it as a crash, and stops the bot. Before
+  `ready`, every `error` means this.
+
+```json
+{"type":"error","id":7,"message":"IndexError: list index out of range"}
+```
 
 ```json
 {"type":"error","message":"this bot speaks protocol 1 only"}
 ```
 
-The engine treats it as a crash. Longer explanations belong in the log.
+So a bot that catches its own mistakes usually loses one move, and not the match. The start of `message`
+is kept in the replay, which others may read. Longer explanations belong in the log.
 
 ## Time
 
@@ -267,16 +284,17 @@ each one is in or late. Answering first gives no advantage and reveals nothing.
 |---|---|
 | `timeout` | No `ready` in time, or no action in time. |
 | `invalid` | The action is not one that `legal` allows. |
+| `error` | The bot sent `error` with the `id` of the request. It goes on. |
 | `protocol` | The bot sent a line that is not a valid message, or a message that was not asked for. |
-| `crash` | The program exited during the match, or sent `error`. |
+| `crash` | The program exited during the match, or sent `error` without an `id`. |
 | `limit_exceeded` | The bot used more memory or another resource than it was allowed, or wrote too much. |
 
 - If a bot is not `ready` in time, or exits before that, the match is called off and the failure counts
   against that bot.
 - There is no second chance after an illegal reply, even if time is left.
-- An `action` with the `id` of an earlier request to this bot is dropped, and is not a failure. It is
-  a late answer, or a second answer to a request that has been answered. An answer that arrives before
-  its request was sent is accepted.
+- An answer is an `action`, or an `error` with an `id`. One with the `id` of an earlier request to this
+  bot is dropped, and is not a failure. It is a late answer, or a second answer to a request that has
+  been answered. An answer that arrives before its request was sent is accepted.
 - A bad line is one that is not a valid message, or a message that was not asked for. It makes the
   request a `protocol` failure, and the engine does not use the bot's answer.
 - **The answer ends the request, and the bad line does not.** After a bad line the engine still waits
@@ -318,14 +336,21 @@ A newer engine may send more than this document lists. A bot must ignore, withou
 
 A bot must also accept new values in strings such as `phase` and `reason`.
 
-## Keep standard output clean
+## Protect standard input and output
 
 Every line on standard output is read as a message, so after `ready` one forgotten debugging `print` is
-a `protocol` failure.
+a `protocol` failure. Every line on standard input is a message for the bot, so whatever else reads from
+it, such as `input()`, a debugger or a program that the bot starts, takes a message away. The bot then
+waits for a request that has gone, and is late.
 
 - Write logs to standard error.
 - At the start, keep a private handle to standard output for messages, and point the usual one at
   standard error. Then `print`, and libraries that write by themselves, do no harm.
+- Do the same with standard input: keep a private handle for messages, and point the usual one at an
+  empty input, such as `/dev/null`, or `NUL` on Windows. Then a forgotten `input()` fails at once, where
+  you can see it.
+- Do this for the process, with `dup2` or its like, and not only for the names in your language. A program
+  that the bot starts gets the handles of the process. It must not get the private ones.
 - Flush after every message. Many languages hold back output that goes to a pipe, and the engine
   then sees no reply and reports a `timeout`.
 - Read one line at a time. A loop that waits for the end of the input before it starts never answers.

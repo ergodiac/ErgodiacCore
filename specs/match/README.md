@@ -34,7 +34,7 @@ The last two are used only for a game without its own rule for failures.
 | What happened before `ready` | Fault |
 |---|---|
 | The time ran out | `timeout` |
-| The program ended, or sent `error` | `crash` |
+| The program ended, or sent `error`, with or without an `id` | `crash` |
 | Its own command or files cannot be started, such as a missing file or one that is not a program | `crash` |
 | It wrote too much | `limit_exceeded` |
 | The system has no room for another program | `host_fault`, without a seat |
@@ -79,9 +79,9 @@ The loop reads the bot's lines in order, up to the deadline. Each line is one of
 
 | Line | Effect |
 |---|---|
-| An `action` with the current `id` | It ends the request |
-| An `action` with the `id` of an earlier request to this bot | Dropped. It is counted, but is not a failure |
-| `error` | It ends the request with `crash`. The bot is stopped |
+| An `action`, or an `error`, with the current `id` | It is the answer, and ends the request |
+| An `action`, or an `error`, with the `id` of an earlier request to this bot | Dropped. It is counted, but is not a failure |
+| `error` without an `id` | It ends the request with `crash`. The bot is stopped |
 | Any other line: not a valid message, too long, or not asked for | A **bad line**. The request will fail with `protocol`, and the loop reads on |
 
 **The answer ends the request, and the bad line does not.** The request then has one result:
@@ -91,6 +91,7 @@ The loop reads the bot's lines in order, up to the deadline. Each line is one of
 | The bot ended | `crash`, or `limit_exceeded` if it broke a limit |
 | At least one bad line | `protocol`, with the code of the first one. An answer is not used |
 | No answer by the deadline | `timeout` |
+| An `error` with the current `id` | `error` |
 | An action that is not legal | `invalid` |
 | A legal action | `ok` |
 
@@ -117,6 +118,11 @@ If the first bad line ended the request, the second would fall into request 5 an
 is read during request 5, has an earlier `id`, and is dropped. This holds however fast the second one
 arrives, also if another player is still thinking about the same step.
 
+*Example: a mistake in the bot's code.* The bot looks for a card that is not in its hand, and its code
+fails. It catches the failure, and sends `{"type":"error","id":4,"message":"IndexError: ..."}`. Request 4
+ends with `error`. The bot is not stopped, and gets request 5 as usual. If it had written a bad line
+first, the request would end with `protocol` instead: still one failure.
+
 ## What a failure means
 
 **A game with `handles_faults`** gets every failure as a `fault`, with the names above. The loop counts
@@ -139,9 +145,9 @@ A bot is never started again, because it has lost what it remembered. A bot that
 
 ### Which failures count
 
-A failure counts if the bot answered in time, but wrongly: an `invalid` action, or a `protocol` failure
-with an answer. A request that ended **without an answer in time** counts, as `timeout` or `protocol`,
-**only if the bot owed no answer when the request was sent**.
+A failure counts if the bot answered in time, but wrongly: an `invalid` action, an `error` with the
+`id`, or a `protocol` failure with an answer. A request that ended **without an answer in time** counts,
+as `timeout` or `protocol`, **only if the bot owed no answer when the request was sent**.
 
 - A request is **missed** if its deadline passes without its answer.
 - A bot **owes an answer** if it has missed a request, and has not yet answered that request or a later
@@ -177,6 +183,7 @@ answers in time again, unless it misses ten in a row before that.
 | Prints its progress while it thinks for five times the allowance | One counted failure. A second one if it also prints in the request that it then answers in time. It goes on |
 | Prints a line before each answer, and answers in time | One counted failure each time. A forfeit at the third |
 | Writes rubbish and never an answer | One counted failure. A forfeit at its tenth request |
+| Fails in its own code, and sends `error` with the `id` each time | One counted failure each time. A forfeit at the third |
 
 ## Events
 

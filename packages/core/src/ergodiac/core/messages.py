@@ -132,6 +132,7 @@ class Act(OutputModel):
         phase: The game's name for this part of the turn.
         observation: What the player sees.
         legal: The actions that are legal now.
+        default: A legal action that the game takes as a safe choice, or None if it names none.
         time_ms: The allowance for this move.
         bank_ms: What is left of the extra time for the match, rounded down.
     """
@@ -142,6 +143,7 @@ class Act(OutputModel):
     phase: str
     observation: JsonObject
     legal: LegalActions
+    default: JsonObject | None = None
     time_ms: Count
     bank_ms: Count
 
@@ -223,16 +225,21 @@ class Action(InputModel):
 
 
 class Error(InputModel):
-    """The bot cannot go on. The engine treats this as a crash.
+    """The bot failed, on one request or altogether.
+
+    With an `id`, the bot has no action for that request and goes on. Without one it cannot go on,
+    and the engine treats this as a crash.
 
     The text is untrusted. Escape control characters before you log it.
 
     Attributes:
         type: The name of the message.
+        id: The number of the request that this answers, or None if the bot cannot go on.
         message: What went wrong.
     """
 
     type: Literal["error"] = "error"
+    id: Count | None = None
     message: Annotated[str, Field(max_length=1000)]
 
 

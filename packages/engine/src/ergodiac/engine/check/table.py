@@ -54,7 +54,7 @@ MOST_STEPS = 200
 """How much of a long match is played, except where the whole match matters."""
 
 
-FAULTS = ("timeout", "invalid", "crash", "protocol", "limit_exceeded")
+FAULTS = ("timeout", "invalid", "error", "crash", "protocol", "limit_exceeded")
 
 
 class BrokenError(Exception):

@@ -36,9 +36,9 @@ the master seed or a bot's seed.
 2. It decides what a failure means, by [the rules for a match](../match/README.md), and sends one
    reply for each request:
    - an `action`, which is legal. It may be the default action, used in place of a bad reply;
-   - a `fault`: `timeout`, `invalid`, `crash`, `protocol` or `limit_exceeded`. Only a game with
-     `handles_faults` gets one. It also says whether the bot was still `busy` with an earlier request
-     when this one was sent;
+   - a `fault`: `timeout`, `invalid`, `error`, `crash`, `protocol` or `limit_exceeded`. Only a game with
+     `handles_faults` gets one, and it alone decides what each costs. It also says whether the bot was
+     still `busy` with an earlier request when this one was sent;
    - a `forfeit`. The player is out of the match from now on.
 3. The game applies all the replies together.
 4. It answers with the new position: the events and draws of this step, the whole state, who must act
@@ -110,7 +110,7 @@ means "tested", not "proved".
 | `forfeits` | The game goes on to its end within `max_steps` when any player forfeits at any time, and with every fault if it handles them |
 | `separate` | Matches that take turns in one process give the same bytes as matches that run alone |
 | `secrets` | If two matches look the same to a player, by the markers in the state and that player's own actions, then the player is asked at the same moments, and the observations, legal rules, default actions, reasons, events and the result's `reason` and `detail` are the same |
-| `markers` | If two matches have told a player the same, by observations, legal rules, events, their own score and that player's own actions, then the state shows that player the same |
+| `markers` | If two matches have told a player the same, by observations, legal rules, default actions, events, their own score and that player's own actions, then the state shows that player the same |
 | `speed` | No step takes longer than `max_step_ms` |
 
 For `secrets` and `markers`, the checker plays a match, changes one random draw or one action of one
