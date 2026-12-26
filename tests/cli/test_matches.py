@@ -1,11 +1,15 @@
 """`ergodiac match` with several matches, a seed, JSON and whole logs."""
 
 import json
+import shlex
+import sys
 from pathlib import Path
 
 import pytest
 
 from ergodiac.cli import main
+from ergodiac.cli.play import play as play_one
+from ergodiac.cli.problem import Problem, Stopped
 from ergodiac.core.replay_file import read_replay
 from ergodiac.core.seeds import MasterSeed
 
@@ -18,6 +22,15 @@ BEST = (
     "stones = request.observation['stones']",
     "return {'kind': 'take', 'count': stones % 4 or 1}",
 )
+LOUD = """
+print("loading")
+
+
+class Loud(TakeStones):
+    def apply(self, turn):
+        print("applying")
+        super().apply(turn)
+"""
 
 
 def play(capsys, *arguments):
@@ -105,7 +118,7 @@ def test_failures_are_counted_and_the_first_is_explained(bot, capsys):
     status, out, _ = play(capsys, "sealed_bid", name, "--matches", "4")
     assert status == 0
     assert "Failures of mybot: 4 error" in out
-    assert f"The first are in {Path('matches/0001/0001')}, seed " in out
+    assert f"The first are in {Path('matches/0001/0001')}. To play that match again:\n" in out
     assert out.count("Traceback") == 1
     assert "Failures of random" not in out
 
@@ -145,3 +158,99 @@ def test_wrong_numbers_are_refused(arguments, capsys):
         _ = main(["match", "take_stones", *arguments])
     assert stop.value.code == 2
     assert "argument --" in capsys.readouterr().err
+
+
+def test_the_command_for_the_first_failure_repeats_it(bot, capsys):
+    # Each fails with an error of its own, and mybot only as player 1.
+    mine = bot("mybot", "if self.info['seat']: [][1]", DEFAULT)
+    status, out, _ = play(capsys, "sealed_bid", mine, bot("other", "{}['a']"), "--matches", "2")
+    assert status == 0
+    [_, my_part, other_part] = out.split("\nFailures of ")
+    assert my_part.startswith("mybot: ")
+    assert "IndexError" in my_part
+    assert "KeyError" not in my_part
+    assert "KeyError" in other_part
+    command = my_part.splitlines()[2]
+    assert command.startswith("  ergodiac match sealed_bid other mybot --seed ")
+    failures = [line for line in my_part.splitlines() if line.startswith("player 1 (mybot)")]
+    assert len(failures) == 3
+    _, *arguments = shlex.split(command)
+    assert main(arguments) == 0
+    assert set(failures) <= set(capsys.readouterr().out.splitlines())
+
+
+@pytest.mark.parametrize(
+    ("error", "status"), [(Stopped(15), 143), (Stopped(2), 130), (Problem("no space"), 2)]
+)
+def test_the_matches_before_a_stop_still_count(error, status, bot, monkeypatch, capsys):
+    left = []
+
+    def stops(*arguments):
+        if not left:
+            raise error
+        left.pop()
+        return play_one(*arguments)
+
+    monkeypatch.setattr("ergodiac.cli.series.play", stops)
+    name = bot("mybot", DEFAULT)
+    left[:] = [True] * 2
+    found, out, err = play(capsys, "take_stones", name, "--matches", "9")
+    assert found == status
+    assert out.startswith("take_stones: 2 matches, ")
+    assert "\nStopped after 2 of 9 matches\n" in out
+    assert ("no space" in err) == (status == 2)
+    left[:] = [True] * 2
+    found, document = data(capsys, "take_stones", name, "--matches", "9")
+    assert found == status
+    assert (len(document["matches"]), document["asked"]) == (2, 9)
+    assert document["error"] == ("no space" if status == 2 else "stopped")
+    # Without a single match there is nothing to show.
+    found, document = data(capsys, "take_stones", name, "--matches", "9")
+    assert (found, list(document)) == (status, ["error"])
+
+
+def test_a_folder_that_cannot_be_made_is_no_crash(bot, folder, monkeypatch, capsys):
+    (folder / "0001").touch()
+    monkeypatch.setattr("ergodiac.cli.match.new_folder", lambda parent: Path())
+    status, _, err = play(capsys, "take_stones", bot("mybot", DEFAULT), "--matches", "2")
+    assert status == 2
+    assert "the folder 0001 cannot be created" in err
+
+
+def test_json_is_one_document_even_if_the_game_prints(bot, folder, monkeypatch, capsys):
+    example = Path(__file__).parents[2] / "examples/take_stones.py"
+    (folder / "loud_game.py").write_text(example.read_text("utf-8") + LOUD, encoding="utf-8")
+    monkeypatch.setattr(sys, "path", [*sys.path])
+    status, out, err = play(capsys, "loud_game.py:Loud", bot("mybot", DEFAULT), "--json")
+    assert (status, json.loads(out)["error"]) == (0, None)
+    assert "loading" in err
+    assert "applying" in err
+    _ = sys.modules.pop("loud_game")
+
+
+def test_json_also_says_what_is_wrong(capsys):
+    status, out, err = play(capsys, "chess", "--json")
+    assert status == 2
+    assert json.loads(out)["error"].startswith("there is no game called 'chess'")
+    assert "there is no game called 'chess'" in err
+
+
+def test_bots_with_the_same_name_get_a_number(bot, capsys):
+    name = bot("mybot", DEFAULT)
+    _, out, _ = play(capsys, "take_stones", name, f"./{name}", "--matches", "3")
+    assert [line.split()[:2] for line in out.splitlines()[1:3]] == [
+        ["mybot", "(1)"],
+        ["mybot", "(2)"],
+    ]
+    assert "The seats are uneven, because 3 is not a multiple of 2" in out
+    _, out, _ = play(capsys, "take_stones", name, "--matches", "2")
+    assert "(1)" not in out
+    assert "uneven" not in out
+
+
+def test_there_is_no_table_without_a_result(folder, capsys):
+    (folder / "broken.py").write_text("import nunpy\n")
+    _, out, _ = play(capsys, "take_stones", "broken.py", "--matches", "3")
+    assert out.startswith("take_stones: no match with a result, ")
+    assert "average score" not in out
+    assert "Failures: none" not in out

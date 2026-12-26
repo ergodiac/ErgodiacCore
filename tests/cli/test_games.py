@@ -151,3 +151,51 @@ def test_help_does_not_load_the_library():
     )
     assert "games" in result.stdout
     assert result.stdout.splitlines()[-1] == "[]"
+
+
+def test_a_game_without_an_explanation_has_none(tmp_path, clean_imports, capsys):
+    source = (EXAMPLES / "take_stones.py").read_text("utf-8")
+    (tmp_path / "stones_copy.py").write_text(source, encoding="utf-8")
+    file = tmp_path / "silent_game.py"
+    file.write_text("import stones_copy\n\n\nclass Silent(stones_copy.TakeStones):\n    pass\n")
+    assert main(["games", f"{file}:Silent"]) == 0
+    assert "\nIt has no explanation.\n" in capsys.readouterr().out
+
+
+def test_an_error_while_loading_is_shown_with_its_cause(tmp_path, clean_imports):
+    file = tmp_path / "chained_game.py"
+    file.write_text(
+        "import importlib\n"
+        "try:\n    importlib.import_module('nunpy')\n"
+        "except ImportError as error:\n    raise RuntimeError('importlib failed') from error\n"
+    )
+    with pytest.raises(Problem) as problem:
+        _ = find_game(f"{file}:Game")
+    text = str(problem.value)
+    assert "No module named 'nunpy'" in text
+    assert "importlib.import_module('nunpy')" in text
+    assert text.endswith("RuntimeError: importlib failed")
+    assert "<frozen importlib" not in text
+    assert "find.py" not in text
+
+
+def test_the_folder_of_a_game_hides_no_module_of_python(tmp_path, clean_imports, monkeypatch):
+    monkeypatch.delitem(sys.modules, "colorsys", raising=False)
+    (tmp_path / "colorsys.py").write_text("raise RuntimeError\n")
+    source = (EXAMPLES / "take_stones.py").read_text("utf-8")
+    (tmp_path / "near_game.py").write_text(source, encoding="utf-8")
+    _ = find_game(f"{tmp_path / 'near_game.py'}:TakeStones")
+    assert importlib.import_module("colorsys").rgb_to_hsv(0, 0, 0) == (0, 0, 0)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("a\tb\r\nc", "a       b\nc"),
+        ("\x1b[31m\u202e\u2028\x85", r"\u001b[31m\u202e\u2028\u0085"),
+        ("x" * 300, "x" * 300),
+        (f"{'x' * 301}\ny", f"{'x' * 300}... (301 characters)\ny"),
+    ],
+)
+def test_text_is_made_safe_line_by_line(text, expected):
+    assert find.printable(text) == expected
