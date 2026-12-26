@@ -98,6 +98,10 @@ elif mode == "noise":
     sys.stderr.flush()
     say(b"done")
     read_on()
+elif mode == "terminal":
+    say(b"ready")
+    with Path("/dev/tty").open("rb") as terminal:
+        say(terminal.readline())
 elif mode == "looks":
     files = (
         [str(file) for file in Path("/proc/self/fd").iterdir()] if sys.platform == "linux" else []

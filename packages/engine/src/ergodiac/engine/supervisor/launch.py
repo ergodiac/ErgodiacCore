@@ -313,7 +313,10 @@ class PlainLauncher:
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            start_new_session=True,
+            # A group of its own, but in the session of the runner. If the runner is killed, the
+            # system then ends the bots that are paused, which would otherwise stay for ever. In a
+            # session of its own, a bot would not get that signal.
+            process_group=None if sys.platform == "win32" else 0,
         )
         if sys.platform == "linux" and limits.memory_bytes is not None:
             _limit_memory(process.pid, limits.memory_bytes)
