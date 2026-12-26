@@ -398,6 +398,7 @@ class Failures:
         self._quiet = chooser.below(max(usual, 1))
         # One failure alone shows best what follows from it.
         self._once = chooser.below(2) == 1
+        self._late: set[int] = set()
         self.used = False
 
     def choose(self, step: int, seats: Sequence[int]) -> dict[int, Reply]:
@@ -418,7 +419,14 @@ class Failures:
         for seat in failing:
             kind = self._chooser.one(self._kinds)
             forfeit = kind == "forfeit"
-            replies[seat] = Reply(seat=seat, fault=None if forfeit else kind, forfeit=forfeit)
+            missed = kind in {"timeout", "protocol"}
+            # Only a bot that has missed a request can still be busy with it.
+            busy = missed and seat in self._late and self._chooser.below(2) == 1
+            replies[seat] = Reply(
+                seat=seat, fault=None if forfeit else kind, forfeit=forfeit, busy=busy
+            )
+            if missed:
+                self._late.add(seat)
         return replies
 
 

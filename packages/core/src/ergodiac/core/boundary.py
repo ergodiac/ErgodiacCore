@@ -30,6 +30,7 @@ __all__ = [
     "Host",
     "Position",
     "Refuse",
+    "RefuseError",
     "Reply",
     "Request",
     "Start",
@@ -64,6 +65,14 @@ class GameError(Exception):
     """
 
 
+class RefuseError(GameError):
+    """The game failed when it was asked about one action. Unlike after others, the match can go on.
+
+    The action must then not be used. Otherwise a bot that is losing could look for an action that
+    makes the game fail, and so escape its loss.
+    """
+
+
 class Describe(InputModel):
     """Ask what a game is, and check some settings for it."""
 
@@ -81,6 +90,7 @@ class Description(InputModel):
         max_players: The most players.
         higher_score_wins: Whether a higher score is better.
         handles_faults: Whether the game decides what happens when a bot fails.
+        background_thinking: Whether a bot may go on computing while it is not being asked.
         max_steps: When play stops.
         max_step_ms: The time that the game may take for one step.
         max_bytes: The most data that the game may send for one step.
@@ -95,6 +105,7 @@ class Description(InputModel):
     max_players: Annotated[int, Field(le=_MAX_PLAYERS)]
     higher_score_wins: bool
     handles_faults: bool
+    background_thinking: bool
     max_steps: Annotated[int, Field(ge=1, le=1_000_000)]
     max_step_ms: Annotated[int, Field(ge=1)]
     max_bytes: Annotated[int, Field(ge=1, le=_MAX_ANSWER)]
@@ -131,17 +142,22 @@ class Reply(InputModel):
         action: The action to apply, which is legal.
         fault: How the bot failed, for a game that handles faults itself.
         forfeit: Whether the player is out of the match from now on.
+        busy: With a fault, whether the bot was still busy with an earlier request when asked.
     """
 
     seat: Seat
     action: PlainObject | None = None
     fault: Text | None = None
     forfeit: bool = False
+    busy: bool = False
 
     @model_validator(mode="after")
     def _check(self) -> Self:
         if (self.action is not None) + (self.fault is not None) + self.forfeit != 1:
             message = "a reply is an action, a fault or a forfeit"
+            raise ValueError(message)
+        if self.busy and self.fault is None:
+            message = "only a fault can say that the bot was busy"
             raise ValueError(message)
         return self
 
@@ -481,7 +497,7 @@ class Host:
             Why the action is illegal, or None if it is legal.
 
         Raises:
-            GameError: If the game fails.
+            RefuseError: If the game fails. The match can go on, without this action.
             ValueError: If the player has no request now.
         """
         if seat not in self._pending:
@@ -495,10 +511,10 @@ class Host:
         except _NotPlainError as error:
             place = f"{action['kind']}{error.place}"
             return Violation("bad_value", None, _printable(f"{place} {error.problem}"))
-        # If the game fails, the match must not go on.
-        pending = self._end()
-        reason = self._ask(command, Verdict, self.description.max_bytes).reason
-        self._pending, self._running = pending, True
+        try:
+            reason = self._ask(command, Verdict, self.description.max_bytes).reason
+        except GameError as error:
+            raise RefuseError(str(error)) from error
         if reason is None:
             self._accepted[seat] = json.dumps(action)
             return None
@@ -625,6 +641,9 @@ class Host:
             check_markers(position.state, self._players)
             for event in position.events:
                 check_markers(event.payload, self._players)
+                if "$hidden" in event.payload:
+                    message = "mark the values in an event's payload, not all of it"
+                    raise GameError(message)
         except ValueError as error:
             message = f"a hidden value is marked wrongly: {error}"
             raise GameError(message) from None

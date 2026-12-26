@@ -33,16 +33,19 @@ the master seed or a bot's seed.
 
 1. The runner collects a reply from each player who was asked. It checks each action against the
    `legal` rules of that request, and asks `refuse` if the rule is `free`.
-2. It decides what a failure means, and sends one reply for each request:
+2. It decides what a failure means, by [the rules for a match](../match/README.md), and sends one
+   reply for each request:
    - an `action`, which is legal. It may be the default action, used in place of a bad reply;
    - a `fault`: `timeout`, `invalid`, `crash`, `protocol` or `limit_exceeded`. Only a game with
-     `handles_faults` gets one;
+     `handles_faults` gets one. It also says whether the bot was still `busy` with an earlier request
+     when this one was sent;
    - a `forfeit`. The player is out of the match from now on.
 3. The game applies all the replies together.
 4. It answers with the new position: the events and draws of this step, the whole state, who must act
    next, and the result if the game is over.
 
-The runner counts the steps. After `max_steps` it sends `stop`.
+The runner counts the steps. After `max_steps` it sends `stop`. It also does so if the replay has no
+room for another step. The requests in the last position are then not sent to the bots.
 
 ### What the game must do
 
@@ -79,12 +82,16 @@ blamed.
 | Names of the game, kinds, phases and fields | `^[a-z][a-z0-9_]{0,63}$` |
 | Legal rules | Up to 1000 for a player, with up to 1000 values in a field and up to 1000 items in a list |
 | Properties | Up to 1000 players and 1,000,000 steps, and `min_players` is not more than `max_players` |
-| Markers for hidden values | Only in the state and in event payloads, and well formed |
+| Markers for hidden values | Only in the state and inside event payloads, and well formed. A whole payload cannot be one, because a bot is always sent an object. To hide that something happened, name the players in `visible_to` |
 | Players | They exist, and they follow the rules above |
 | The default action | It is legal. The game's side also asks `refuse` about it if its rule is `free` |
 | The actions in a step | They are legal. This is the runner's part, so the match is not voided |
 
-The time for a step, `max_step_ms`, is checked by the runner's supervision and not by these.
+The runner also measures `start`, `step`, `refuse` and `stop`. The match is void if one of them takes more
+than `max_step_ms` of processor time, or more than ten times `max_step_ms` in all. A `refuse` that fails or
+is too slow does not void the match: the action is `invalid`, and the organiser is told. The first does not
+punish a game because the machine is busy. The second catches a game that waits for something. A game
+in the runner's process is measured only when it returns.
 
 ## The checker
 

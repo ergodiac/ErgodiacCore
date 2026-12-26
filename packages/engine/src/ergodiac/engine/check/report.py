@@ -40,7 +40,8 @@ def _say(reply: Reply) -> str:
     if reply.forfeit:
         return f"player {reply.seat} forfeits"
     if reply.fault is not None:
-        return f"player {reply.seat} has the fault {reply.fault}"
+        busy = " and was still busy" if reply.busy else ""
+        return f"player {reply.seat} has the fault {reply.fault}{busy}"
     return f"player {reply.seat} sends {_shorten(json.dumps(reply.action))}"
 
 
