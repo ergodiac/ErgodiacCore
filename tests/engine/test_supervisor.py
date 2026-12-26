@@ -308,6 +308,51 @@ def test_children_end_with_the_bot(mode):
 # What a bot can see.
 
 
+@contextmanager
+def in_terminal(*arguments):
+    """Start a runner with a terminal of its own. Give it, its keyboard, and what it says."""
+    keyboard, screen = os.openpty()
+    command = [sys.executable, "runner_in_terminal.py", *arguments]
+    with (
+        os.fdopen(keyboard, "wb", buffering=0) as keys,
+        subprocess.Popen(
+            command, cwd=HERE, stdin=screen, stdout=subprocess.PIPE, start_new_session=True
+        ) as runner,
+    ):
+        os.close(screen)
+        try:
+            yield runner, keys, iter(runner.stdout or [])
+        finally:
+            runner.kill()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no such terminals")
+def test_the_terminal_belongs_to_the_runner():
+    with in_terminal("stop") as (runner, keys, said):
+        assert next(said) == b"reader ready\n"
+        # A bot that reads the terminal takes nothing from the runner. It only stands still.
+        keys.write(b"hello\n")
+        assert next(said) == b"typed hello\n"
+        assert next(said) == b"reader timeout\n"
+        keys.write(b"\x03")  # Ctrl+C reaches the runner, and no bot.
+        assert next(said) == b"echo still here\n"
+        assert next(said) == b"stopped\n"
+        assert runner.wait() == 0
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows ends them with the job")
+def test_paused_bots_end_if_the_runner_is_killed():
+    with in_terminal() as (runner, keys, said):
+        assert next(said) == b"reader ready\n"
+        keys.write(b"\x03")
+        assert next(said) == b"echo still here\n"
+        word, *pids = next(said).split()
+        assert word == b"paused"
+        runner.kill()
+        runner.wait()
+        assert all(ends(int(pid)) for pid in pids)
+
+
 def test_a_bot_gets_nothing_of_the_runner(monkeypatch, tmp_path):
     monkeypatch.setenv("SECRET_TOKEN", "private")
     with (tmp_path / "open").open("w") as file:
