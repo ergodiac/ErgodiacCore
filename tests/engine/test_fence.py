@@ -248,6 +248,83 @@ time.sleep(60)
     assert units(runner.pid) == b""
 
 
+# Files that bots share, here a folder that two of them have.
+
+
+def ask(fence, folder, code):
+    with Running(fence, BotProgram(("python", "-c", code), folder)) as (supervisor, bot):
+        return fact(supervisor, bot).line
+
+
+@fenced
+def test_a_bot_cannot_make_another_wait_for_a_file(fence, tmp_path):
+    (tmp_path / "shared").write_text("x")
+    # With a lease, the system holds up everybody else who opens the file for up to 45 s.
+    attack = f"""
+import ctypes, fcntl, signal, time
+signal.signal(signal.SIGIO, signal.SIG_IGN)
+file = open("shared")
+for kind in (fcntl.F_WRLCK, fcntl.F_RDLCK):
+    try: fcntl.fcntl(file, 1024, kind)
+    except OSError as error: print(error.errno, flush=True)
+number = {CALLS["fcntl"][os.uname().machine == "aarch64"]}
+command = ctypes.c_long(1 << 32 | 1024)
+print(ctypes.CDLL(None).syscall(number, file.fileno(), command, 1), flush=True)
+time.sleep(60)
+"""
+    honest = "input(); print(open('shared').read(), flush=True); input()"
+    programs = [BotProgram(("python", "-c", code), tmp_path) for code in (attack, honest)]
+    with Running(fence, *programs) as (supervisor, attacker, bot):
+        assert [fact(supervisor, attacker).line for _ in range(3)] == [b"1", b"1", b"-1"]
+        bot.send(b"\n", asks=True)
+        assert fact(supervisor, bot, 5000).line == b"x"
+
+
+@fenced
+@pytest.mark.parametrize("command", [1036, 1038])
+def test_a_bot_cannot_leave_a_message_with_a_file(fence, tmp_path, command):
+    import fcntl  # noqa: PLC0415  # reason: Windows does not have it
+
+    (tmp_path / "shared").write_text("x")
+    code = f"""
+import fcntl
+try: fcntl.fcntl(open("shared"), {command}, (4).to_bytes(8, "little"))
+except OSError as error: print(error.errno, flush=True)
+"""
+    assert ask(fence, tmp_path, code) == b"1"
+    with (tmp_path / "shared").open() as file:
+        assert fcntl.fcntl(file, 1035, bytes(8)) == bytes(8)
+
+
+@fenced
+def test_a_bot_cannot_watch_a_file(fence, tmp_path):
+    (tmp_path / "shared").write_text("x")
+    code = """
+import ctypes, os
+call = ctypes.CDLL(None)
+file = os.open("shared", os.O_RDONLY)
+print(call.inotify_add_watch(call.inotify_init(), b"shared", 0x20), call.fanotify_init(0x200, 0),
+      call.posix_fadvise(file, ctypes.c_long(0), ctypes.c_long(0), 4), flush=True)
+"""
+    assert ask(fence, tmp_path, code) == b"-1 -1 1"
+
+
+@fenced
+def test_what_programs_do_with_open_files_still_works(fence):
+    code = """
+import fcntl, os, subprocess, sys, tempfile
+with tempfile.TemporaryFile() as file:
+    fcntl.lockf(file, fcntl.LOCK_EX)
+    fcntl.flock(file, fcntl.LOCK_EX)
+    os.set_inheritable(file.fileno(), True)
+    os.set_blocking(file.fileno(), False)
+    os.close(os.dup(file.fileno()))
+    os.close(fcntl.fcntl(file, fcntl.F_DUPFD, 50))
+print(subprocess.check_output([sys.executable, "-c", ""]), flush=True)
+"""
+    assert ask(fence, HERE, code) == b"b''"
+
+
 # The trial has to notice a hole.
 
 
@@ -300,6 +377,15 @@ def test_a_missing_filter_is_noticed(monkeypatch):
     problems = Fence().problems
     assert {"own_core", "runner_hidden", "no_network"} <= set(problems)
     assert "keyctl" in problems["runner_hidden"]
+
+
+@fenced
+def test_a_filter_that_allows_leases_is_noticed(monkeypatch):
+    monkeypatch.setattr(
+        "ergodiac.engine.supervisor.seccomp._FILE_COMMANDS", (*range(8), 1025, 1030)
+    )
+    monkeypatch.setattr("ergodiac.engine.supervisor.trial._SECONDS", 3)
+    assert Fence().problems == {"runner_hidden": "it could use ['fcntl']"}
 
 
 @fenced
@@ -391,6 +477,23 @@ def test_what_the_filter_decides(machine, system, column):
     assert {judge(program, system, n) for n in range(500) if n not in used} == {allow}
     assert judge(program, system, 0x40000000 + 1) == refuse
     assert judge(program, 0x40000003, 1) == kill
+
+
+@pytest.mark.parametrize(
+    ("machine", "system", "column"), [("x86_64", 0xC000003E, 0), ("aarch64", 0xC00000B7, 1)]
+)
+def test_only_some_commands_of_fcntl_are_allowed(machine, system, column):
+    program = make_filter(machine)
+    number = CALLS["fcntl"][column]
+    results = {c: judge(program, system, number, 0, c) for c in [*range(1200), 1 << 31]}
+    assert {c for c, result in results.items() if result == 0x7FFF0000} == {
+        *range(8),  # F_DUPFD, F_GETFD, F_SETFD, F_GETFL, F_SETFL, F_GETLK, F_SETLK, F_SETLKW
+        *(36, 37, 38),  # F_OFD_GETLK, F_OFD_SETLK, F_OFD_SETLKW
+        1030,  # F_DUPFD_CLOEXEC
+    }
+    assert set(results.values()) == {0x7FFF0000, 0x00050001}
+    # The kernel looks at 32 bits only.
+    assert judge(program, system, number, 0, 1 << 32 | 1024) == 0x00050001
 
 
 def test_an_unknown_processor_is_refused():
