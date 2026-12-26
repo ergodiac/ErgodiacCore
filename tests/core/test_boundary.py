@@ -11,9 +11,20 @@ from typing import Any
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
+from pydantic import ValidationError
 from take_stones import TakeStones
 
-from ergodiac.core.boundary import ConfigError, GameError, Host, RefuseError, Reply
+from ergodiac.core.boundary import (
+    ConfigError,
+    GameError,
+    Host,
+    RefuseError,
+    Reply,
+    Start,
+    Step,
+    explain,
+    plain,
+)
 from ergodiac.core.hidden import check, hidden
 from ergodiac.core.legal import Violation
 from ergodiac.core.local import GameSide, connect
@@ -138,18 +149,22 @@ def ended(**changes: object) -> dict[str, object]:
         # Players.
         ({**POSITION, "requests": [REQUEST, REQUEST]}, "asked once"),
         ({**POSITION, "requests": [{**REQUEST, "seat": 1}, REQUEST]}, "in seat order"),
+        ({**POSITION, "requests": [REQUEST, REQUEST, {**REQUEST, "seat": 1}]}, "asked once"),
         (asked(seat=2), "does not exist"),
+        (asked(seat=9), "does not exist"),
         (asked(seat=True), "seat: "),
         (asked(phase=""), "phase: "),
         (asked(legal=[]), "legal: "),
         (asked(default={"kind": "pass"}), "player 0's default action is not legal: kind is not"),
         (happened(visible_to=[2]), "unknown player"),
+        (happened(visible_to=[9]), "unknown player"),
         (happened(kind="ergodiac.started"), "short name of small letters"),
         ({**POSITION, "requests": []}, "until the game is over"),
         ({**END, "requests": [REQUEST]}, "until the game is over"),
         ({**END, "outcome": None}, "only at the end"),
         ({**POSITION, "outcome": RESULT}, "only at the end"),
         (ended(scores=[1]), "one score for each player"),
+        (ended(scores=[1, 0, 0]), "one score for each player"),
         (ended(forfeits=[5]), "different players"),
     ],
 )
@@ -246,6 +261,39 @@ def test_a_game_cannot_describe_itself_beyond_the_limits(change):
 
 
 @pytest.mark.parametrize(
+    ("field", "least", "most"),
+    [("max_steps", 1, 1_000_000), ("max_step_ms", 1, None), ("max_bytes", 1, 1 << 20)],
+)
+def test_the_exact_limits_of_a_description_are_allowed(field, least, most):
+    for value in (least, most or 10**9):
+        assert getattr(play(about={field: value}).description, field) == value
+    for value in (least - 1, most and most + 1):
+        with pytest.raises(GameError, match=field):
+            _ = play(about={field: value})
+
+
+def test_the_exact_limit_of_an_answer_is_allowed():
+    size = len(dump(POSITION))
+    assert not play(POSITION, about={"max_bytes": size}).start(2, SEED).over
+    with pytest.raises(GameError, match=f"its limit is {size - 1}"):
+        _ = play(POSITION, about={"max_bytes": size - 1}).start(2, SEED)
+
+
+def test_a_game_is_for_every_number_of_players_in_its_range():
+    about: dict[str, object] = {"min_players": 1, "max_players": 3}
+    for players in (1, 2, 3):
+        assert not play(POSITION, about=about).start(players, SEED).over
+    for players in (0, 4):
+        with pytest.raises(ConfigError, match="for 1 to 3 players"):
+            _ = play(POSITION, about=about).start(players, SEED)
+
+
+def test_nothing_comes_before_the_start():
+    with pytest.raises(RuntimeError, match="no match is running"):
+        _ = play().step([])
+
+
+@pytest.mark.parametrize(
     "settings",
     [
         {"$x": 1},
@@ -298,9 +346,11 @@ def test_a_bots_bad_action_never_reaches_the_game(action, code):
 
 
 def test_the_game_is_asked_only_about_free_actions():
-    first = {**POSITION, "requests": [{**FREE, "legal": [*FREE["legal"], {"kind": "pass"}]}]}
+    others = [{"kind": "pass"}, {"kind": "wait"}]
+    first = {**POSITION, "requests": [{**FREE, "legal": [*FREE["legal"], *others]}]}
     host = started({"reason": None}, {"reason": "no\n£"}, {"reason": "€" * 999}, END, first=first)
     assert host.problem(0, {"kind": "pass"}) is None
+    assert host.problem(0, {"kind": "wait"}) is None
     assert host.problem(0, {"kind": "take"}) is None
     assert host.problem(0, {"kind": "take"}) == Violation("refused", None, r"no\n\u00a3")
     long = host.problem(0, {"kind": "take"})
@@ -423,6 +473,10 @@ def test_a_forfeit_cannot_disappear(answer, message):
         _ = started(answer).step([OUT])
 
 
+def test_a_game_can_add_a_forfeit_of_its_own():
+    assert started(ended(forfeits=[0, 1])).step([OUT]).over
+
+
 def test_a_forfeit_is_remembered_in_later_steps_and_at_the_stop():
     host = started(asked(seat=1), RESULT)
     _ = host.step([OUT])
@@ -447,7 +501,43 @@ def test_nothing_follows_the_end():
 def test_the_seed_is_not_in_errors_or_descriptions():
     host = connect(TakeStones)
     position = host.start(2, SEED)
-    assert SEED.hex not in f"{host.description!r}{position!r}{SEED!r}"
+    command = Start(config={}, players=2, seed=SEED.hex, algorithm="a", algorithm_version=1)
+    assert SEED.hex not in f"{host.description!r}{position!r}{SEED!r}{command!r}"
+
+
+def test_plain_data_is_copied_up_to_the_exact_limits():
+    numbers = [2**53 - 1, 1 - 2**53, 99, 0.0, 0.5, -1e300]
+    assert plain(numbers, "it") == numbers
+    for number in (2**53, -(2**53)):
+        with pytest.raises(GameError, match="it is a whole number beyond"):
+            _ = plain(number, "it")
+    for around in (lambda inside: [inside], lambda inside: {"x": inside}):
+        deep: object = 1
+        for _ in range(64):
+            deep = around(deep)
+        assert plain(deep, "it") == deep
+        with pytest.raises(GameError, match="nested more than 64 deep"):
+            _ = plain(around(deep), "it")
+
+
+def test_the_texts_of_a_game_have_a_limited_length():
+    host = started({"reason": "x" * 999}, {"reason": "x"}, first={**POSITION, "requests": [FREE]})
+    for length in (200, 1):
+        assert host.problem(0, {"kind": "take"}) == Violation("refused", None, "x" * length)
+    for length in (1, 200):
+        assert Reply(seat=0, fault="x" * length).fault == "x" * length
+    for length in (0, 201):
+        with pytest.raises(ValidationError):
+            _ = Reply(seat=0, fault="x" * length)
+
+
+def test_an_explanation_names_three_problems_and_the_start_of_a_long_name():
+    with pytest.raises(ValidationError) as caught:
+        _ = Start.model_validate({})
+    assert explain(caught.value).count("Field required") == 3
+    with pytest.raises(ValidationError) as caught:
+        _ = Step.model_validate({"replies": (), "x" * 99: 1})
+    assert explain(caught.value) == f"{'x' * 64}: Extra inputs are not permitted"
 
 
 CHILD = """
