@@ -13,13 +13,16 @@ from talk import END, act, bot, event, hello, start, talk
 
 from ergodiac.core.clock import Clock
 from ergodiac.core.legal import Items, LegalAction, ListOf, Number, Option, violation
+from ergodiac.core.messages import MAX_REPLY_BYTES, decode_reply
 from ergodiac.sdk import Request
+from ergodiac.sdk.move import action_line
 
 TAKE_ONE = """
 def act(self, request):
     return {"kind": "take", "count": 1}
 """
 
+AGAIN = ("-m", "ergodiac.sdk")
 RNG = Random(5)  # noqa: S311  # reason: test data that is the same each time
 NAMES = st.sampled_from(["a", "b", "c"])
 VALUES: st.SearchStrategy[list[Any]] = st.lists(
@@ -236,9 +239,8 @@ def test_a_report_shows_only_the_code_of_the_bot(tmp_path):
 
 def test_the_log_says_that_there_is_no_keyboard(tmp_path):
     done = talk(tmp_path, bot("def act(self, request): input()"), hello(), act(1), END)
-    assert done.log.endswith(
-        "run the bot with the saved\nmessages of a match: python bot.py bot0.jsonl\n"
-    )
+    assert "During a match, no keyboard is connected." in done.log
+    assert done.log.endswith("python -m ergodiac.sdk bot.py bot0.jsonl\n")
 
 
 CLOCK = Clock(handshake_ms=20_000, per_move_ms=300, bank_ms=0)
@@ -293,7 +295,7 @@ def test_a_bot_can_be_run_again_from_its_saved_messages(tmp_path):
         """,
         before="import time",
     )
-    done = start(tmp_path, source, "bot0.jsonl", input=b"3\np count * 111\nc\n")
+    done = start(tmp_path, source, "bot0.jsonl", python=AGAIN, input=b"3\np count * 111\nc\n")
     output = done.stdout.decode()
     assert "How many? " in output
     assert "333" in output
@@ -308,21 +310,104 @@ def test_a_bot_can_be_run_again_from_its_saved_messages(tmp_path):
 def test_a_wrong_file_is_explained(tmp_path, content, words):
     if content is not None:
         (tmp_path / "bot0.jsonl").write_bytes(content)
-    done = start(tmp_path, bot(TAKE_ONE), "bot0.jsonl", input=b"")
+    done = start(tmp_path, bot(TAKE_ONE), "bot0.jsonl", python=AGAIN, input=b"")
     assert done.returncode == 1
     assert done.stderr.decode().startswith(f"bot0.jsonl {words}")
 
 
-def test_a_bot_started_by_hand_explains_itself(tmp_path):
+@pytest.mark.parametrize(("name", "shown"), [("bot.py", "bot.py"), ("a b/bot.py", '"a b/bot.py"')])
+def test_a_bot_started_by_hand_explains_itself(tmp_path, name, shown):
     if sys.platform == "win32":
         keyboard = subprocess.DEVNULL  # Windows says that this is a terminal.
     else:
         import pty  # noqa: PLC0415  # reason: Windows does not have it
 
         _, keyboard = pty.openpty()
-    done = start(tmp_path, bot(TAKE_ONE), stdin=keyboard)
+    file = tmp_path / name
+    file.parent.mkdir(exist_ok=True)
+    file.write_text(bot(TAKE_ONE), encoding="utf-8")
+    command = [sys.executable, name]
+    done = subprocess.run(command, cwd=tmp_path, stdin=keyboard, capture_output=True, check=False)
     if sys.platform != "win32":
         os.close(keyboard)
     assert done.returncode == 1
-    assert b"ergodiac match GAME bot.py" in done.stderr
+    help_text = done.stderr.decode()
+    assert f"ergodiac match GAME {shown}" in help_text
+    assert f"python -m ergodiac.sdk {shown} matches/0001/bot0.jsonl" in help_text
     assert done.stdout == b""
+
+
+def test_leaving_the_debugger_ends_a_bot_that_a_person_runs(tmp_path):
+    (tmp_path / "bot0.jsonl").write_bytes(b"".join([hello(CLOCK), act(1), act(2), END]))
+    source = bot(
+        """
+        def act(self, request):
+            breakpoint()
+            return {"kind": "take", "count": 1}
+        """
+    )
+    # Newer versions of Python ask whether to quit, and then end the program themselves.
+    done = start(tmp_path, source, "bot0.jsonl", python=AGAIN, input=b"q\ny\n")
+    assert done.stdout.count(b"-> ") == 1
+    assert done.stderr == b""
+
+
+def test_the_own_arguments_and_files_of_a_bot_stay_its_own(tmp_path):
+    (tmp_path / "book.jsonl").write_text('{"open": 1}\n')
+    (tmp_path / "helper.py").write_text("COUNT = 2")
+    source = bot(
+        """
+        def act(self, request):
+            return {"kind": "take", "count": helper.COUNT, "with": sys.argv[1:]}
+        """,
+        before="import helper, sys",
+    )
+    messages = b"".join([hello(), act(1), END])
+    (tmp_path / "bot0.jsonl").write_bytes(messages)
+    expected = b'"action":{"kind":"take","count":2,"with":["book.jsonl"]}'
+    assert expected in start(tmp_path, source, "book.jsonl", input=messages).stdout
+    again = start(tmp_path, source, "bot0.jsonl", "book.jsonl", python=AGAIN, input=b"")
+    assert expected in again.stdout
+    # From another folder, the bot still finds the files next to it.
+    (tmp_path / "other").mkdir()
+    command = [sys.executable, *AGAIN, "../bot.py", "../bot0.jsonl", "book.jsonl"]
+    kept = {name: value for name, value in os.environ.items() if not name.startswith("PYTHON")}
+    away = subprocess.run(
+        command, cwd=tmp_path / "other", env=kept, capture_output=True, timeout=60, check=False
+    )
+    assert expected in away.stdout
+
+
+def test_a_random_move_is_never_too_long():
+    texts = [f"product {i} " + "x" * 70 for i in range(5)]
+    wide = {f"field_{i}": {"options": texts} for i in range(8)}
+    legal = [{"kind": "a", "fields": {"x": {"max_items": 1000, "each": wide}}}]
+    request = Request(observation={}, legal=legal, rng=RNG)
+    sizes = [action_line(1, request.random_action()) for _ in range(100)]
+    assert max(map(len, sizes)) <= MAX_REPLY_BYTES
+    # Many small values have a limit of their own.
+    small = {f"f{i}": {"options": [[1] * 20]} for i in range(9)}
+    legal = [{"kind": "a", "fields": {"x": {"max_items": 1000, "each": small}}}]
+    request = Request(observation={}, legal=legal, rng=RNG)
+    for _ in range(100):
+        decode_reply(action_line(1, request.random_action()))
+    # Nothing in this entry fits, so the default is all that is left.
+    legal = [{"kind": "a", "fields": {"x": {"options": ["x" * 70_000]}}}]
+    request = Request(observation={}, legal=legal, default={"kind": "b"})
+    assert request.random_action() == {"kind": "b"}
+
+
+def test_a_random_list_is_not_longer_than_needed():
+    rule = {"min_items": 0, "max_items": 1000, "items": [1, 2], "repeats": True}
+    request = Request(observation={}, legal=[{"kind": "a", "fields": {"x": rule}}], rng=RNG)
+    lengths = {len(request.random_action()["x"]) for _ in range(300)}
+    assert 50 < max(lengths) <= 100
+    rule["min_items"] = 500
+    assert len(request.random_action()["x"]) == 500
+
+
+def test_a_random_number_stays_between_its_ends():
+    # 7.2 * (1 - part) + 7.2 * part is often a little less or more than 7.2.
+    legal = [{"kind": "a", "fields": {"x": {"min": 7.2, "max": 7.2, "integer": False}}}]
+    request = Request(observation={}, legal=legal, rng=RNG)
+    assert {request.random_action()["x"] for _ in range(300)} == {7.2}
