@@ -325,6 +325,25 @@ print(subprocess.check_output([sys.executable, "-c", ""]), flush=True)
     assert ask(fence, HERE, code) == b"b''"
 
 
+@fenced
+def test_a_bot_may_open_the_usual_number_of_files_wherever_it_runs(fence):
+    """With a high number, some versions of Python need long to start a program."""
+    import resource  # noqa: PLC0415  # reason: other systems do not have it
+
+    code = "import resource; print(*resource.getrlimit(resource.RLIMIT_NOFILE))"
+    now, most = resource.getrlimit(resource.RLIMIT_NOFILE)
+    try:
+        for ours, expected in ((most, min(most, 1024)), (min(most, 512), min(most, 512))):
+            resource.setrlimit(resource.RLIMIT_NOFILE, (ours, most))
+            launched = fence.launch(BotProgram(("python", "-c", code), HERE), LIMITS, 0)
+            output, log = launched.process.communicate(timeout=30)
+            launched.end()
+            launched.close()
+            assert (output.split(), log) == ([b"%d" % expected, b"%d" % most], b"")
+    finally:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (now, most))
+
+
 # The trial has to notice a hole.
 
 

@@ -48,6 +48,11 @@ _VARIABLES: Final = one_thread() | {
     "LANG": "C.UTF-8",
 }
 
+# How many files a bot may have open, unless it asks for more. This is the usual value, but some
+# runners have 524,288. A Python that knows no better way closes that many numbers, one by one, for
+# each program that it starts. That took 0.8 s, from the time that a bot has to think.
+_OPEN_FILES = 1024
+
 # How long systemd may take to say why a scope ended. It was up to 0.8 s when a limit was broken.
 _PATIENCE = 3.0
 
@@ -332,7 +337,7 @@ class Fence:
         finally:
             for number in given:
                 os.close(number)
-        _no_core_dump(process.pid)
+        _set_system_limits(process.pid)
         return _Fenced(process, group, status)
 
     def _sweep(self) -> None:
@@ -359,10 +364,12 @@ def _is_running(pid: int) -> bool:
     return True
 
 
-def _no_core_dump(pid: int) -> None:
-    """Do not let the system save the memory of a bot that crashes."""
+def _set_system_limits(pid: int) -> None:
+    """Do not let the system save the memory of a bot that crashes, and limit its open files."""
     if sys.platform == "linux":
         import resource  # noqa: PLC0415  # reason: other systems do not have it
 
         with suppress(ProcessLookupError):
             _ = resource.prlimit(pid, resource.RLIMIT_CORE, (0, 0))
+            now, most = resource.prlimit(pid, resource.RLIMIT_NOFILE)
+            _ = resource.prlimit(pid, resource.RLIMIT_NOFILE, (min(now, _OPEN_FILES), most))
