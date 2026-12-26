@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import subprocess
 import sys
 import time
 from contextlib import contextmanager
@@ -18,6 +19,7 @@ from ergodiac.core.replay_file import read_replay
 from ergodiac.engine.match import BotVersion, MatchSettings, play_again, play_match
 from ergodiac.engine.supervisor import (
     BotProgram,
+    JobLauncher,
     Limits,
     PlainLauncher,
     ProcessSupervisor,
@@ -28,9 +30,8 @@ HERE = Path(__file__).parent
 SOON = 20_000
 """Milliseconds that are always enough, also on a busy machine."""
 
-# On Windows, a plain program can be neither paused nor ended with its children.
-groups = pytest.mark.skipif(sys.platform == "win32", reason="Windows has no process groups")
-linux = pytest.mark.skipif(sys.platform != "linux", reason="only Linux can limit a plain program")
+LAUNCHER = JobLauncher() if sys.platform == "win32" else PlainLauncher()
+limited = pytest.mark.skipif(sys.platform == "darwin", reason="macOS does not limit memory")
 
 
 def odd(*arguments):
@@ -41,7 +42,7 @@ def odd(*arguments):
 @contextmanager
 def running(*programs, grace_ms=0, **options):
     """Start bots, and check that nothing is left of them."""
-    supervisor = ProcessSupervisor(programs, PlainLauncher(), **options)
+    supervisor = ProcessSupervisor(programs, LAUNCHER, **options)
     bots = supervisor.start()
     try:
         yield (supervisor, *bots)
@@ -63,6 +64,11 @@ def fact(supervisor, bot, ms=SOON):
 
 
 def is_running(pid):
+    if sys.platform == "win32":  # Here `os.kill` with 0 would send Ctrl+C.
+        command = ["tasklist", "/FI", f"PID eq {pid}", "/NH"]
+        return (
+            str(pid) in subprocess.run(command, capture_output=True, check=True, text=True).stdout
+        )
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -184,7 +190,7 @@ def test_a_command_that_cannot_run_is_the_bots_fault(command, tmp_path):
     with running(program, odd("echo")) as (supervisor, bot, other):
         found = fact(supervisor, bot)
         assert found.kind == "not_started"
-        assert found.by_bot or sys.platform == "win32"
+        assert found.by_bot
         assert "odd_bot" not in found.detail
         bot.send(b"x\n")
         other.send(b"x\n")
@@ -224,7 +230,7 @@ def test_a_long_log_is_cut():
         assert bot.take_log() == b"z" * (1 << 20)
 
 
-@linux
+@limited
 def test_memory_is_limited():
     limits = Limits(memory_bytes=500 << 20)
     with running(odd("hungry"), limits=limits) as (supervisor, bot):
@@ -234,10 +240,24 @@ def test_memory_is_limited():
         assert b"MemoryError" in bot.take_log()
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="job objects need Windows")
+def test_what_holds_on_windows():
+    assert LAUNCHER.protections.missing() == [
+        *("runner_hidden", "files_hidden", "no_network", "own_core")
+    ]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="job objects need Windows")
+def test_processes_are_limited_on_windows():
+    with running(odd("children"), limits=Limits(processes=1)) as (supervisor, bot):
+        assert fact(supervisor, bot).kind == "exited"
+    with running(odd("children"), limits=Limits(processes=4)) as (supervisor, bot):
+        assert fact(supervisor, bot).kind == "reply"
+
+
 # Pausing and stopping.
 
 
-@groups
 def test_a_paused_bot_does_nothing_until_it_goes_on():
     with running(odd("echo")) as (supervisor, bot):
         bot.send(b"one\n", asks=True)
@@ -249,7 +269,6 @@ def test_a_paused_bot_does_nothing_until_it_goes_on():
         assert fact(supervisor, bot).line == b"two"
 
 
-@groups
 def test_a_paused_bot_can_be_ended():
     with running(odd("echo")) as (supervisor, bot):
         bot.pause()
@@ -257,7 +276,6 @@ def test_a_paused_bot_can_be_ended():
         assert fact(supervisor, bot).kind == "exited"
 
 
-@groups
 def test_a_paused_bot_can_finish_when_the_match_ends():
     with running(odd("echo")) as (supervisor, bot):
         bot.send(b"x\n", asks=True)
@@ -275,7 +293,6 @@ def test_a_bot_that_stays_is_ended():
         assert supervisor.now() - before >= 1500 * MS
 
 
-@groups
 @pytest.mark.parametrize("mode", ["children", "orphan"])
 def test_children_end_with_the_bot(mode):
     with running(odd(mode)) as (supervisor, bot):
@@ -325,7 +342,7 @@ def test_the_lines_to_each_bot_can_be_kept(tmp_path):
 
 
 def match(*modes, per_move_ms=SOON):
-    supervisor = ProcessSupervisor([odd(mode) for mode in modes], PlainLauncher())
+    supervisor = ProcessSupervisor([odd(mode) for mode in modes], LAUNCHER)
     settings = MatchSettings(
         match_id="m",
         game_version="1",
@@ -350,7 +367,7 @@ def test_a_match_between_programs():
     header = replay.header
     assert header is not None
     assert header.supervisor is not None
-    assert (header.supervisor["launcher"], header.pinned) == ("plain", False)
+    assert (header.supervisor["launcher"], header.pinned) == (LAUNCHER.name, False)
 
 
 def test_a_program_that_crashes_forfeits():
