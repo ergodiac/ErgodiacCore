@@ -135,6 +135,12 @@ it is a [code of the bot protocol](../protocol/README.md#failures). Otherwise it
 with it and what each may hold, and `free`, which is `true` if any fields are allowed.
 [The bot protocol](../protocol/README.md) describes them.
 
+A reader must know every kind of rule in `legal`. A field with a rule of an unknown kind makes the line
+invalid, so the file is damaged from that step on, and nothing after it can be shown. **A new kind of
+rule therefore needs a new `format_version`, besides the new `protocol` number.** A reader then says that
+the file is of a newer version, and not that it is damaged. A new part of a rule that is known, such as
+`places`, does not need one: a reader ignores it, like any field that it does not know.
+
 `observation` is normally left out, because it is much larger than everything else.
 
 ### `result`
