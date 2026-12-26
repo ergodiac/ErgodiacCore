@@ -52,8 +52,6 @@ RARE: dict[GameClass, int] = {FaultShowsCard: 60}
 
 
 def examples(game: GameClass) -> list[dict[str, object]]:
-    if game is PowerMarket:
-        return [{"kind": "trade", "orders": [{"side": "buy", "quantity": 1, "limit": 60}]}]
     if issubclass(game, SecretOrders):
         return [{"kind": "order", "count": 5}]
     return [TRADE] if issubclass(game, Trades) else []

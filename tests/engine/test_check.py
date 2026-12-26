@@ -193,6 +193,35 @@ class Orders(Environment[NoConfig]):
         return {"total": self.total}
 
 
+class Basket(Orders):
+    """The same as a list of objects, which the checker can make without an example."""
+
+    def legal(self, seat: int) -> list[LegalAction]:
+        return [allow("orders", orders=list_of(at_most=4, n=integer(0, 3), price=decimal(0, 1)))]
+
+    def default_action(self, seat: int) -> dict[str, object] | None:
+        return {"kind": "orders", "orders": []}
+
+    def apply(self, turn: Turn) -> None:
+        self.turns = 9 if turn.forfeits else self.turns + 1
+        for action in turn.actions.values():
+            self.total += sum(self.cents(order) for order in action["orders"])
+
+    def cents(self, order: dict[str, Any]) -> int:
+        return order["n"] * round(order["price"] * 100)
+
+
+class NoSmallPrice(Basket):
+    """Fails at a price with two decimals, which the rule allows."""
+
+    def cents(self, order: dict[str, Any]) -> int:
+        tenths = order["price"] * 10
+        if abs(tenths - round(tenths)) > 1e-6:
+            message = "this price is not a multiple of 0.1"
+            raise ValueError(message)
+        return super().cents(order)
+
+
 class OnlyDefault(Orders):
     """Accepts nothing except the default action."""
 
@@ -364,6 +393,14 @@ def test_a_mistake_is_found(game: type[Orders], code: str):
     report = check_game(game, matches=25, shorten=0)
     assert code in codes(report), str(report)
     assert not report.passed
+
+
+def test_a_list_of_objects_needs_no_examples():
+    report = check_game(Basket, matches=25)
+    assert report.passed, str(report)
+    assert "refuse" in report.not_tested  # There is no free rule.
+    report = check_game(NoSmallPrice, matches=25, shorten=0)
+    assert "legal" in codes(report), str(report)
 
 
 def test_one_failure_does_not_hide_another():
