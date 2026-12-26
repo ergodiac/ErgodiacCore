@@ -574,7 +574,7 @@
       "type": "array"
     },
     "LegalAction": {
-      "description": "One kind of action that is legal now.\n\nAn action is a JSON object with a `kind` and exactly the fields listed here:\n\n- `{\"kind\": \"draw\"}` allows only that action.\n- `{\"kind\": \"bid\", \"fields\": {\"amount\": {\"min\": 0, \"max\": 5}}}` allows\n  `{\"kind\": \"bid\", \"amount\": 3}`.\n- `{\"kind\": \"order\", \"free\": true}` allows any fields. The game then checks them itself, and\n  documents what it accepts. Use it only when listing the choices is not practical.",
+      "description": "One kind of action that is legal now.\n\nAn action is a JSON object with a `kind` and exactly the fields listed here:\n\n- `{\"kind\": \"draw\"}` allows only that action.\n- `{\"kind\": \"bid\", \"fields\": {\"amount\": {\"min\": 0, \"max\": 5}}}` allows\n  `{\"kind\": \"bid\", \"amount\": 3}`.\n- `{\"kind\": \"order\", \"free\": true}` allows any fields. The game then checks them itself, and\n  documents what it accepts. Use it only when no other rule can say what is allowed.",
       "properties": {
         "kind": {
           "$ref": "#/$defs/ergodiac__core__legal__Name",
@@ -591,6 +591,9 @@
               },
               {
                 "$ref": "#/$defs/Items"
+              },
+              {
+                "$ref": "#/$defs/ListOf"
               }
             ]
           },
@@ -610,6 +613,47 @@
         "kind"
       ],
       "title": "LegalAction",
+      "type": "object"
+    },
+    "ListOf": {
+      "description": "A field that holds a list of objects, such as orders.",
+      "properties": {
+        "min_items": {
+          "default": 0,
+          "description": "The shortest list allowed.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_items": {
+          "description": "The longest list allowed, which is at most 1000.",
+          "maximum": 1000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "each": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Number"
+              },
+              {
+                "$ref": "#/$defs/Option"
+              }
+            ]
+          },
+          "description": "What each field of an object may hold. An object has exactly these fields, and none of them is a list with rules of its own.",
+          "minProperties": 1,
+          "propertyNames": {
+            "$ref": "#/$defs/ergodiac__core__legal__Name"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "max_items",
+        "each"
+      ],
+      "title": "ListOf",
       "type": "object"
     },
     "Milliseconds": {
@@ -651,6 +695,20 @@
           "default": true,
           "description": "Whether the value must be an integer.",
           "type": "boolean"
+        },
+        "places": {
+          "anyOf": [
+            {
+              "maximum": 15,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Not for integers: the most digits after the decimal point, or null for any number of them. The value is then the double nearest to such a decimal."
         }
       },
       "required": [

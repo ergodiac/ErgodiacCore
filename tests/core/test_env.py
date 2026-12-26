@@ -22,8 +22,10 @@ from ergodiac.core.env import (
     Properties,
     allow,
     allow_any,
+    decimal,
     hidden,
     integer,
+    list_of,
     number,
     one_of,
     some_of,
@@ -380,6 +382,13 @@ def test_a_fault_reaches_apply():
         (some_of([1, 2, 3], at_most=2), [[], [3, 1]], [[1, 1], [1, 2, 3], [4], 1]),
         (some_of([1, 2], at_most=3, at_least=2, repeats=True), [[1, 1], [2, 1, 2]], [[1], [3, 3]]),
         (some_of([(1, 2)], at_most=1), [[[1, 2]]], [[1, 2]]),
+        (decimal(-1, 1.5), [0, -0.07, 1.5, 1.0], [0.125, 1.51, 0.1 + 0.2, True, "1"]),
+        (decimal(0, 1, places=1), [0.3, 1], [0.25]),
+        (
+            list_of(at_least=1, at_most=2, n=integer(0, 3), good=one_of(["a", (1, 2)])),
+            [[{"n": 1, "good": "a"}], [{"good": [1, 2], "n": 3}] * 2],
+            [[], [{"n": 1}], [{"n": 1, "good": "b"}], [{"n": 1, "good": "a"}] * 3, {}],
+        ),
     ],
 )
 def test_a_helper_allows_what_it_says(rule, good, bad):
@@ -404,6 +413,15 @@ def test_choices_must_be_plain(value):
         _ = some_of([0, value], at_most=1)
 
 
+def test_a_list_holds_only_simple_rules():
+    with pytest.raises(TypeError, match="cards is a list inside a list"):
+        _ = list_of(at_most=2, cards=cast("Any", some_of([1], at_most=1)))
+    with pytest.raises(TypeError, match="more is a list inside a list"):
+        _ = list_of(at_most=2, more=cast("Any", list_of(at_most=1, n=integer(0, 1))))
+    with pytest.raises(TypeError, match="side needs a rule"):
+        _ = list_of(at_most=2, side=cast("Any", ["buy", "sell"]))
+
+
 PLAIN = st.none() | st.booleans() | st.integers(-9, 9) | st.text("ab", max_size=2)
 WHOLE = st.integers(1 - 2**53, 2**53 - 1)
 OPTIONS = st.lists(PLAIN | st.tuples(PLAIN, PLAIN), min_size=1, max_size=6, unique_by=repr)
@@ -417,14 +435,28 @@ def lists(draw):
     return some_of(items, at_least=least, at_most=draw(st.integers(least, 12)), repeats=repeats)
 
 
-RULES = st.one_of(
+@st.composite
+def decimals(draw):
+    places = draw(st.integers(1, 15))
+    ends = sorted(draw(WHOLE) / 10**places for _ in range(2))
+    return decimal(*ends, places=places)
+
+
+SIMPLE = st.one_of(
     st.tuples(WHOLE, WHOLE, st.integers(1, 9)).map(
         lambda t: integer(min(t[:2]), max(t[:2]), step=t[2])
     ),
     st.tuples(*[st.floats(-1e300, 1e300)] * 2).map(lambda pair: number(min(pair), max(pair))),
     OPTIONS.map(one_of),
-    lists(),
+    decimals(),
 )
+OBJECTS = st.builds(
+    lambda each, least, more: list_of(at_least=least, at_most=least + more, **each),
+    st.dictionaries(st.sampled_from(["x", "y"]), SIMPLE, min_size=1),
+    st.integers(0, 3),
+    st.integers(0, 3),
+)
+RULES = SIMPLE | lists() | OBJECTS
 ACTIONS = st.builds(
     lambda kind, fields: allow(kind, **fields),
     st.sampled_from(["bid", "play"]),

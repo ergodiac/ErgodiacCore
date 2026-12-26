@@ -80,7 +80,7 @@ blamed.
 | Numbers and text | As in a replay: finite, integers within 2^53 - 1, no half of a surrogate pair |
 | Depth of the game's data | 64 levels |
 | Names of the game, kinds, phases and fields | `^[a-z][a-z0-9_]{0,63}$` |
-| Legal rules | Up to 1000 for a player, with up to 1000 values in a field and up to 1000 items in a list |
+| Legal rules | Up to 1000 for a player, with up to 1000 values in a field and up to 1000 items in a list. A list of objects holds no other list with rules. [Decimals](../protocol/README.md#decimals) have limits of their own |
 | Properties | Up to 1000 players and 1,000,000 steps, and `min_players` is not more than `max_players` |
 | Markers for hidden values | Only in the state and inside event payloads, and well formed. A whole payload cannot be one, because a bot is always sent an object. To hide that something happened, name the players in `visible_to` |
 | Players | They exist, and they follow the rules above |

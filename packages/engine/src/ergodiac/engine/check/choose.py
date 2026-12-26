@@ -5,11 +5,12 @@ import math
 import random
 from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
+from fractions import Fraction
 from typing import cast, final
 
 from pydantic import JsonValue
 
-from ergodiac.core.legal import Items, LegalAction, Number, Option
+from ergodiac.core.legal import Items, LegalAction, ListOf, Number, Option, Rule
 from ergodiac.core.models import JsonObject
 
 __all__ = ["Chooser", "listed_action", "mutate"]
@@ -69,6 +70,11 @@ def _number(rule: Number, chooser: Chooser) -> int | float:
     low, high = max(rule.min, -_WHOLE), min(rule.max, _WHOLE)
     if kind == 2 and low <= high and math.ceil(low) <= math.floor(high):  # noqa: PLR2004  # reason: one of the four kinds chosen above
         return math.ceil(low) + chooser.below(math.floor(high) - math.ceil(low) + 1)
+    if rule.places is not None:
+        # In whole units of the last decimal, so that the value is the nearest double.
+        unit = cast("int", 10**rule.places)
+        first, last = (round(Fraction(end) * unit) for end in (rule.min, rule.max))
+        return (first + chooser.below(last - first + 1)) / unit
     share = chooser.below(1 << 20) / (1 << 20)
     value = rule.min * (1 - share) + rule.max * share
     return min(max(value, rule.min), rule.max)
@@ -87,11 +93,22 @@ def _items(rule: Items, chooser: Chooser) -> list[JsonValue]:
     return [left.pop(chooser.below(len(left))) for _ in range(count)]
 
 
-def _field(rule: Number | Option | Items, chooser: Chooser) -> JsonValue:
+def _objects(rule: ListOf, chooser: Chooser) -> list[JsonValue]:
+    # A rule may allow a list of any length. A long one is enough.
+    most = min(rule.max_items, max(rule.min_items, _LONG))
+    count = rule.min_items + chooser.place(most - rule.min_items + 1)
+    return [
+        {name: _field(field, chooser) for name, field in rule.each.items()} for _ in range(count)
+    ]
+
+
+def _field(rule: Rule, chooser: Chooser) -> JsonValue:
     if isinstance(rule, Number):
         return _number(rule, chooser)
     if isinstance(rule, Option):
         return rule.options[chooser.place(len(rule.options))]
+    if isinstance(rule, ListOf):
+        return _objects(rule, chooser)
     return _items(rule, chooser)
 
 

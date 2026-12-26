@@ -6,7 +6,7 @@ and the reply, never hidden information.
 """
 
 import json
-from collections.abc import Hashable, Mapping, Sequence
+from collections.abc import Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Annotated, Self, final
 
@@ -18,6 +18,7 @@ __all__ = [
     "Items",
     "LegalAction",
     "LegalActions",
+    "ListOf",
     "Number",
     "Option",
     "Violation",
@@ -25,6 +26,7 @@ __all__ = [
 ]
 
 _NAME = r"^[a-z][a-z0-9_]{0,63}$"
+_MAX_INTEGER = 2**53 - 1
 
 type Name = Annotated[str, Field(pattern=_NAME)]
 type Choices = Annotated[tuple[JsonValue, ...], AfterValidator(check_json), Field(max_length=1000)]
@@ -75,6 +77,24 @@ def _key(value: JsonValue) -> Hashable:
     return (isinstance(value, bool), value)
 
 
+def _is_none(value: object) -> bool:
+    return value is None
+
+
+def _wrong_names(given: Iterable[str], wanted: Iterable[str]) -> tuple[str | None, str] | None:
+    """Compare the names of the fields with those of the rule.
+
+    Returns:
+        The field that is missing, or None if there is one too many. Then the same in words.
+    """
+    given, wanted = set(given), set(wanted)
+    if missing := sorted(wanted - given):
+        return missing[0], f"needs the field {missing[0]}"
+    if extra := sorted(given - wanted):
+        return None, f"has no field {json.dumps(extra[0][:32])}"
+    return None
+
+
 class Number(InputModel):
     """A field that holds a number.
 
@@ -83,12 +103,15 @@ class Number(InputModel):
         max: The largest value allowed.
         step: Integers only: the value is `min` plus a multiple of this.
         integer: Whether the value must be an integer.
+        places: Not for integers: the most digits after the decimal point, or None for any number
+            of them. The value is then the double nearest to such a decimal.
     """
 
     min: int | float
     max: int | float
     step: Annotated[int, Field(ge=1)] = 1
     integer: bool = True
+    places: Annotated[int, Field(ge=1, le=15)] | None = Field(default=None, exclude_if=_is_none)
 
     @model_validator(mode="after")
     def _check(self) -> Self:
@@ -101,7 +124,23 @@ class Number(InputModel):
         if not self.integer and self.step != 1:
             message = "step is for integer fields"
             raise ValueError(message)
+        if self.places is not None:
+            self._check_places(self.places)
         return self
+
+    def _check_places(self, places: int) -> None:
+        if self.integer:
+            message = "places is not for integer fields"
+            raise ValueError(message)
+        for value in (self.min, self.max):
+            if round(value, places) != value:
+                message = f"min and max have at most {places} decimals"
+                raise ValueError(message)
+            # Each value can then be made as a whole number divided by a power of ten. The limit is
+            # made in the same way, because the nearest double can lie just above the decimal.
+            if abs(value) > _MAX_INTEGER / 10**places:
+                message = f"min and max are too large for {places} decimals"
+                raise ValueError(message)
 
     def problem(self, value: JsonValue) -> str | None:
         """Say what is wrong with a value.
@@ -120,6 +159,9 @@ class Number(InputModel):
             return f"is outside {self.min} to {self.max}"
         if self.integer and (value - self.min) % self.step:
             return f"is not {self.min} plus a multiple of {self.step}"
+        # `round` gives the double nearest to a decimal, so 0.07 stays as it is.
+        if self.places is not None and round(value, self.places) != value:
+            return f"has more than {self.places} decimals"
         return None
 
 
@@ -197,6 +239,66 @@ class Items(InputModel):
         return None
 
 
+class ListOf(InputModel):
+    """A field that holds a list of objects, such as orders.
+
+    Attributes:
+        min_items: The shortest list allowed.
+        max_items: The longest list allowed, which is at most 1000.
+        each: What each field of an object may hold. An object has exactly these fields, and none of
+            them is a list with rules of its own.
+    """
+
+    min_items: Annotated[int, Field(ge=0)] = 0
+    max_items: Annotated[int, Field(ge=0, le=1000)]
+    each: Annotated[
+        dict[Name, Annotated[Number | Option, Field(union_mode="left_to_right")]],
+        Field(min_length=1),
+    ]
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        if self.min_items > self.max_items:
+            message = "min_items is more than max_items"
+            raise ValueError(message)
+        return self
+
+    def problem(self, value: JsonValue) -> str | None:
+        """Say what is wrong with a value.
+
+        Args:
+            value: The value in the bot's reply.
+
+        Returns:
+            The problem, or None if the value is allowed. It counts the items from 1.
+        """
+        if not isinstance(value, list):
+            return "is not a list"
+        if not self.min_items <= len(value) <= self.max_items:
+            return f"does not have {self.min_items} to {self.max_items} items"
+        # Comparing each item with each option would let one long reply take seconds.
+        options = {
+            name: {_key(option) for option in rule.options}
+            for name, rule in self.each.items()
+            if isinstance(rule, Option)
+        }
+        for number, item in enumerate(value, start=1):
+            if not isinstance(item, dict):
+                return f"item {number} is not an object"
+            if wrong := _wrong_names(item, self.each):
+                return f"item {number} {wrong[1]}"
+            for name, rule in self.each.items():
+                if name in options and _key(item[name]) in options[name]:
+                    continue
+                if problem := rule.problem(item[name]):
+                    return f"item {number}: {name} {problem}"
+        return None
+
+
+type Rule = Number | Option | Items | ListOf
+"""What a field may hold."""
+
+
 class LegalAction(InputModel):
     """One kind of action that is legal now.
 
@@ -206,7 +308,7 @@ class LegalAction(InputModel):
     - `{"kind": "bid", "fields": {"amount": {"min": 0, "max": 5}}}` allows
       `{"kind": "bid", "amount": 3}`.
     - `{"kind": "order", "free": true}` allows any fields. The game then checks them itself, and
-      documents what it accepts. Use it only when listing the choices is not practical.
+      documents what it accepts. Use it only when no other rule can say what is allowed.
 
     Attributes:
         kind: The name of the action.
@@ -216,9 +318,9 @@ class LegalAction(InputModel):
 
     kind: Name
     # Each type needs a field that the others refuse, so the first that fits is the only one.
-    fields: dict[Name, Annotated[Number | Option | Items, Field(union_mode="left_to_right")]] = (
-        Field(default_factory=dict)
-    )
+    fields: dict[
+        Name, Annotated[Number | Option | Items | ListOf, Field(union_mode="left_to_right")]
+    ] = Field(default_factory=dict)
     free: bool = False
 
     @model_validator(mode="after")
@@ -242,13 +344,10 @@ class LegalAction(InputModel):
         """
         if self.free:
             return None
-        given = action.keys() - {"kind"}
-        if missing := sorted(self.fields.keys() - given):
-            name = missing[0]
-            return Violation("missing_field", name, f"{self.kind} needs the field {name}")
-        if extra := sorted(given - self.fields.keys()):
-            shown = json.dumps(extra[0][:32])
-            return Violation("unknown_field", None, f"{self.kind} has no field {shown}")
+        if wrong := _wrong_names(action.keys() - {"kind"}, self.fields):
+            name, text = wrong
+            code = "unknown_field" if name is None else "missing_field"
+            return Violation(code, name, f"{self.kind} {text}")
         for name, rule in self.fields.items():
             if problem := rule.problem(action[name]):
                 return Violation("bad_value", name, f"{name} {problem}")
