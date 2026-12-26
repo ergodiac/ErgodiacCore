@@ -71,7 +71,16 @@ def test_a_command_cannot_use_a_file_that_was_not_counted(tmp_path, name):
 
 
 @pytest.mark.parametrize(
-    "part", ["/home/me/.venv/bin/python", "C:\\me\\.venv\\python.exe", "../x", "-O", "", "matches"]
+    "part",
+    [
+        "/home/me/.venv/bin/python",
+        "C:\\me\\.venv\\python.exe",
+        "../x",
+        "-O",
+        "",
+        "matches",
+        "a/matches",
+    ],
 )
 def test_a_command_can_use_what_is_not_in_the_folder(tmp_path, part):
     assert bot_hash([part, "bot.py"], bot_files(write(tmp_path, {"bot.py": b""})))

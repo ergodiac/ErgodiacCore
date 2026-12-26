@@ -147,10 +147,40 @@ def one(field):
 
 @pytest.mark.parametrize(
     ("option", "reply", "legal"),
-    [(1.0, 1, True), (1, 1.0, True), (1, True, False), ([1], [True], False), ({"a": 1}, {}, False)],
+    [
+        (1.0, 1, True),
+        (1, 1.0, True),
+        (1, True, False),
+        ([1], [True], False),
+        ([1, 2], [1], False),
+        ({"a": 1}, {}, False),
+        ({"a": 1}, 1, False),
+        ({"a": 1}, {"a": 1.0}, True),
+        ({"a": 1}, {"a": True}, False),
+        ({"a": 1}, {"a": 1, "b": 2}, False),
+    ],
 )
 def test_options_compare_as_json_values(option, reply, legal):
     assert (violation({"kind": "a", "x": reply}, one({"options": [option]})) is None) == legal
+
+
+def test_the_first_wrong_name_is_given_and_cut_to_32_characters():
+    rule = LegalAction.model_validate_json(
+        '{"kind": "a", "fields": {"y": {"options": [1]}, "x": {"options": [1]}}}'
+    )
+    found = violation({"kind": "a"}, [rule])
+    assert found == Violation("missing_field", "x", "a needs the field x")
+    found = violation({"kind": "draw", "c" * 40: 1, "b" * 40: 1}, LEGAL)
+    assert found == Violation("unknown_field", None, f'draw has no field "{"b" * 32}"')
+
+
+def test_the_rule_with_the_most_similar_fields_explains_the_problem():
+    number = {"min": 0, "max": 5}
+    rules = TypeAdapter(LegalActions).validate_json(
+        json.dumps([{"kind": "a"}, {"kind": "a", "fields": dict.fromkeys("xyz", number)}])
+    )
+    found = violation({"kind": "a", "x": 1, "y": 1}, rules)
+    assert found == Violation("missing_field", "z", "a needs the field z")
 
 
 def test_a_player_with_no_cards_can_send_an_empty_list():
