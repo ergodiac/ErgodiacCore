@@ -323,8 +323,14 @@ def test_data_that_was_changed_later_is_checked_again(value):
 def test_reserved_keys_are_only_for_the_engine():
     with pytest.raises(ValidationError, match="reserved"):
         Action(id=1, action={"kind": "a", "x": {"$hidden": 1}})
-    item = EventItem(kind="a", payload={"$hidden": 1})
+    item = EventItem(kind="a", payload={"$redacted": True, "text": '{"$hidden":1}'})
     assert encode(Event(events=(item,)))
+
+
+@pytest.mark.parametrize("payload", [{"$hidden": 1}, {"a": [{"b": {"$hidden": None}}]}])
+def test_a_hidden_value_is_never_sent(payload):
+    with pytest.raises(ValueError, match="holds a hidden value"):
+        encode(Event(events=(EventItem(kind="a", payload=payload),)))
 
 
 def test_the_longest_line_that_is_sent():

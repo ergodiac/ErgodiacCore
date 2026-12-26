@@ -187,6 +187,8 @@ class ActionRecord(OutputModel):
         action: The action that the game applied, or None if there was none or it is withheld.
         code: The error code, if something went wrong.
         reason: The explanation that the bot was given.
+        busy: Whether the bot was still busy with an earlier request when it was asked. Only a game
+            that handles faults is told, so only its replays say it.
         wall_ns: The time that passed.
         cpu_ns: The time that the bot spent computing.
     """
@@ -200,6 +202,7 @@ class ActionRecord(OutputModel):
     action: PlainObject | None
     code: str | None = Field(default=None, exclude_if=_is_none)
     reason: str | None = Field(default=None, exclude_if=_is_none)
+    busy: bool | None = Field(default=None, exclude_if=_is_none)
     wall_ns: Count | None = Field(default=None, exclude_if=_is_none)
     cpu_ns: Count | None = Field(default=None, exclude_if=_is_none)
 
@@ -251,7 +254,7 @@ class RequestRecord(OutputModel):
     """A question that a player must answer next.
 
     Attributes:
-        request_id: The request's number.
+        request_id: The request's number, counted for each player alone.
         seat: The player.
         phase: What the player is deciding.
         legal: The legal actions. Left out if they are withheld from this audience.
@@ -312,8 +315,11 @@ class Result(OutputModel):
         type: The record's name.
         status: Whether the match counts.
         outcome: What the game reported, or None if it reported nothing.
-        faults: What went wrong.
+        faults: What went wrong and changed the course of the match.
         notes: Messages for the organiser.
+        stopped: Why the match was stopped early, if it was.
+        last_actions: If the game failed, what it was sent last. Without this, nobody could repeat
+            the failure, because the step was never finished.
     """
 
     type: Literal["result"] = "result"
@@ -321,6 +327,10 @@ class Result(OutputModel):
     outcome: Outcome | None
     faults: tuple[Fault, ...] = ()
     notes: tuple[str, ...] = ()
+    stopped: Annotated[Name, Field(description="Known: step_limit, replay_full.")] | None = Field(
+        default=None, exclude_if=_is_none
+    )
+    last_actions: tuple[ActionRecord, ...] | None = Field(default=None, exclude_if=_is_none)
 
 
 class Seeds(OutputModel):
@@ -468,8 +478,9 @@ def publish(replay: Replay, audience: Audience, *, reveal: bool, seeds: bool) ->
     # Without a seed in it, the full file may be guessable. Its hash would then confirm a guess.
     source = None if replay.seeds is None else replay.sha256
     result = replay.result
-    if result is not None and not reveal:
-        result = result.model_copy(update={"notes": ()})
+    if result is not None:
+        dropped = {"last_actions": None} if reveal else {"last_actions": None, "notes": ()}
+        result = result.model_copy(update=dropped)
     header = header.model_copy(
         update={"audience": audience, "revealed": reveal, "derived_from": source}
     )

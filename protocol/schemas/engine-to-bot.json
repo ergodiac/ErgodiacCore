@@ -27,7 +27,7 @@
         },
         "id": {
           "$ref": "#/$defs/Count",
-          "description": "The request's number, which increases within the match. The reply repeats it."
+          "description": "The request's number, counted for this bot alone. The reply repeats it."
         },
         "step": {
           "$ref": "#/$defs/Count",
@@ -51,7 +51,7 @@
         },
         "bank_ms": {
           "$ref": "#/$defs/Count",
-          "description": "What is left of the extra time for the match."
+          "description": "What is left of the extra time for the match, rounded down."
         }
       },
       "required": [
@@ -266,6 +266,43 @@
             "recent"
           ],
           "type": "string"
+        },
+        "paused": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Whether the bot is stopped while it is not being asked, or null if the engine did not say."
+        },
+        "max_steps": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Play stops after this many steps, and the position is scored as it stands."
+        },
+        "higher_score_wins": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Whether a higher score is better."
         }
       },
       "required": [

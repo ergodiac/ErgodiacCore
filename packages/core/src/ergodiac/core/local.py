@@ -169,6 +169,7 @@ class GameSide:
             actions={r.seat: dict(r.action) for r in order.replies if r.action is not None},
             faults={r.seat: r.fault for r in order.replies if r.fault is not None},
             forfeits=frozenset(r.seat for r in order.replies if r.forfeit),
+            busy=frozenset(r.seat for r in order.replies if r.busy),
         )
         self._out |= turn.forfeits
         with _calling("apply"):
