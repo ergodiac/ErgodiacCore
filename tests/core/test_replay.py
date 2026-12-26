@@ -312,6 +312,7 @@ def test_the_example_is_complete_and_covers_every_record():
     replay = read_replay(EXAMPLE)
     assert (replay.verdict, len(replay.steps)) == ("complete", 2)
     assert save(replay) == EXAMPLE.read_bytes()
+    assert replay.sha256 == json.loads(EXAMPLE.read_bytes().splitlines()[-1])["sha256"]
     assert replay.seeds is not None
     rng = Rng(MasterSeed(replay.seeds.master_seed).game_seed())
     rng.stream("deck").shuffle(["Ah", "2c", "Kd", "7h"])
@@ -323,6 +324,7 @@ def test_what_a_newer_version_adds_is_ignored():
     for line in lines:
         line["new"] = {"x": 1}
     lines[0]["clock"]["new"] = 1
+    lines[1]["format"] = "other"
     lines[1]["requests"][0]["legal"][0]["new"] = 1
     lines[-2]["outcome"]["new"] = 1
     lines.insert(2, {"type": "chat", "text": "hello"})
@@ -397,12 +399,35 @@ def test_a_wrong_count_in_the_footer_is_damage():
 
 @pytest.mark.parametrize(
     "order",
-    [[1], [0, 0], [0, 2], [0, 1, 1], [0, 3, 2], [0, 1, 4], [0, 3, 3], [0, 3, 4, 4], [0, 1]],
+    [
+        [1],
+        [0, 0],
+        [0, 2],
+        [0, 1, 1],
+        [0, 3, 2],
+        [0, 1, 4],
+        [0, 3, 3],
+        [0, 3, 4, 4],
+        [0, 1],
+        [0, 1, 1, 3, 4],
+    ],
 )
 def test_the_wrong_order_is_damage(order):
     lines = example_lines()
     replay = load(sealed([lines[place] for place in order]))
     assert replay.verdict == "damaged"
+
+
+@pytest.mark.parametrize("line", [{}, [], 1])
+def test_a_line_without_a_type_is_damage(line):
+    lines = example_lines()
+    lines.insert(1, line)
+    assert load(sealed(lines)).verdict == "damaged"
+
+
+def test_an_unknown_record_cannot_come_before_the_header():
+    replay = load(sealed([{"type": "chat"}, *example_lines()]))
+    assert replay.problem == "line 1: the first record is not a header"
 
 
 def test_records_before_the_damage_are_kept():
@@ -445,6 +470,12 @@ def test_a_line_with_too_many_values_is_refused(item):
     line = b'{"type":"new","x":[' + item * MAX_VALUES + b"0]}\n"
     with pytest.raises(ReplayError, match="more than 200000 values"):
         load(EXAMPLE.read_bytes().splitlines(keepends=True)[0] + line)
+
+
+def test_a_line_with_exactly_as_many_values_as_allowed_is_read():
+    line = b'{"type":"new","x":"' + b"," * (MAX_VALUES - 2) + b'"}\n'
+    replay = load(EXAMPLE.read_bytes().splitlines(keepends=True)[0] + line)
+    assert (replay.verdict, replay.problem) == ("incomplete", None)
 
 
 def test_many_empty_compressed_parts_are_refused():
@@ -501,6 +532,7 @@ def simple(number=0, **fields) -> Step:
         simple(state={"$redacted": True}),
         simple(state="\ud800"),
         simple(events=({"kind": "a", "payload": 1, "visible_to": (3,)},)),
+        simple(events=({"kind": "a", "payload": 1, "visible_to": (9,)},)),
         simple(events=({"kind": "a", "payload": {"$x": 1}, "visible_to": None},)),
         simple(requests=({"request_id": 1, "seat": 3, "phase": "a"},)),
         simple(actions=({"seat": 3, "request_id": 1, "status": "ok", "action": None},)),
@@ -626,7 +658,9 @@ def test_the_exact_size_limit_of_a_writer():
         {"outcome": {"scores": [1, 0], "reason": "done"}},
         {"outcome": {"scores": [1, 0, 0, 0], "reason": "done"}},
         {"outcome": None, "faults": [{"seat": 3, "code": "crash"}]},
+        {"outcome": None, "faults": [{"seat": 9, "code": "crash"}]},
         {"outcome": None, "last_actions": [{**ACTION, "seat": 3}]},
+        {"outcome": None, "last_actions": [{**ACTION, "seat": 9}]},
     ],
 )
 def test_a_result_fits_the_players(bad):
