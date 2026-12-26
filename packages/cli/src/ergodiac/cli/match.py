@@ -5,6 +5,7 @@ import json
 import re
 import secrets
 import sys
+from contextlib import nullcontext, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import cast
@@ -12,11 +13,13 @@ from typing import cast
 from ergodiac.cli.find import find_game, printable
 from ergodiac.cli.play import new_folder
 from ergodiac.cli.problem import Problem
-from ergodiac.cli.seats import seat_bots
-from ergodiac.cli.series import as_data, play_series, show_series
+from ergodiac.cli.seats import find_bots
+from ergodiac.cli.series import Series, as_data, play_series, show_series, why
+from ergodiac.cli.stopping import bot_launcher
 from ergodiac.cli.summary import show_match
-from ergodiac.core.boundary import GameError
+from ergodiac.core.boundary import Description, GameError
 from ergodiac.core.local import connect
+from ergodiac.engine.supervisor import Launcher
 
 __all__ = ["add_arguments", "run"]
 
@@ -73,12 +76,45 @@ def _count(text: str) -> int:
 
 def run(options: argparse.Namespace) -> int:
     """Run `ergodiac match`."""
+    # The block goes on until the results are printed, so that a second Ctrl+C does not lose them.
+    with bot_launcher() as launcher:
+        series = _show(options, launcher)
+        if series.stopped is not None:
+            raise series.stopped  # `main` says why, and knows the exit status.
+        return 0 if series.matches[-1].played.result.outcome is not None else 1
+
+
+def _show(options: argparse.Namespace, launcher: Launcher) -> Series:
+    as_json = cast("bool", options.json)
+    seed = cast("str | None", options.seed) or secrets.token_hex(4)
+    try:
+        # What a game prints must not end up in the document.
+        with redirect_stdout(sys.stderr) if as_json else nullcontext():
+            series, about, folder = _play(options, seed, launcher)
+    except (Problem, KeyboardInterrupt, OSError) as error:
+        if as_json:
+            print(json.dumps({"error": why(error)}))
+        raise
+    if as_json:
+        print(json.dumps(as_data(series, about), indent=2))
+        return series
+    if series.asked == 1:
+        show_match(series.matches[0].played, about, whole_logs=cast("bool", options.show_log))
+        print(f"Seed: {seed}. To play it again, add --seed {seed}")
+    else:
+        show_series(series, about)
+    print(f"Replay and logs: {folder}")
+    return series
+
+
+def _play(
+    options: argparse.Namespace, seed: str, launcher: Launcher
+) -> tuple[Series, Description, Path]:
+    """Play the matches. Return them with the game and the folder where everything is."""
     name, count = cast("str", options.game), cast("int", options.matches)
-    as_json, show_log = cast("bool", options.json), cast("bool", options.show_log)
-    if show_log and (as_json or count > 1):
+    if cast("bool", options.show_log) and (cast("bool", options.json) or count > 1):
         message = "--show-log shows one match. Leave out --matches and --json"
         raise Problem(message)
-    seed = cast("str | None", options.seed) or secrets.token_hex(4)
     game = find_game(name)
     try:
         about = connect(game).description
@@ -86,17 +122,8 @@ def run(options: argparse.Namespace) -> int:
         message = f"the game {name} does not work: {printable(str(error))}"
         raise Problem(message) from error
     with TemporaryDirectory(prefix="ergodiac-", ignore_cleanup_errors=True) as scratch:
-        bots = seat_bots(cast("list[str]", options.bots), about, Path(scratch))
+        bots = find_bots(cast("list[str]", options.bots), about, Path(scratch))
         folder = new_folder(Path("matches"))
-        series = play_series(game, bots, seed, count, folder)
-    if as_json:
-        print(json.dumps(as_data(series, about), indent=2))
-    elif count == 1:
-        show_match(series.matches[0].played, about, whole_logs=show_log)
-        print(f"Seed: {seed}. To play it again, add --seed {seed}")
-    else:
-        show_series(series, about)
-    if not as_json:
-        print(f"Replay and logs: {folder}")
-    print(_NOTE, file=sys.stderr if as_json else sys.stdout)
-    return 0 if series.matches[-1].played.result.outcome is not None else 1
+        print(_NOTE, file=sys.stderr, flush=True)
+        series = play_series(game, bots, seed, count, folder, launcher=launcher, typed=name)
+    return series, about, folder

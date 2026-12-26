@@ -1,29 +1,42 @@
 """Finds a game by its name, or by the place of its file."""
 
-import re
+import importlib
 import sys
 import traceback
-from importlib import import_module
 from importlib.metadata import EntryPoint, entry_points
 from pathlib import Path
 from types import ModuleType
 from typing import cast
 
+from ergodiac.cli.files import is_file
 from ergodiac.cli.problem import Problem
 from ergodiac.core.env import Environment
 from ergodiac.core.env.game import GameClass
+from ergodiac.viewers.text import clean
 
 __all__ = ["GROUP", "find_game", "game_names", "printable"]
 
 GROUP = "ergodiac.games"
 """The group of entry points in which a package announces its games."""
 
-_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+_LONG = 300
+"""How many characters of a line are shown."""
 
 
-def printable(text: str) -> str:
-    """Replace what could change the terminal, such as its colours. Lines and tabs stay."""
-    return _CONTROL.sub("\N{REPLACEMENT CHARACTER}", text.replace("\r\n", "\n"))
+def printable(text: str, *, whole: bool = False) -> str:
+    """Make text from a stranger safe to print on a terminal. Its lines stay.
+
+    Args:
+        text: Any text.
+        whole: Whether to keep long lines, which are otherwise cut.
+    """
+    return "\n".join(_line(line, whole=whole) for line in text.replace("\r\n", "\n").split("\n"))
+
+
+def _line(line: str, *, whole: bool) -> str:
+    if whole or len(line) <= _LONG:
+        return clean(line.expandtabs())
+    return f"{clean(line[:_LONG].expandtabs())}... ({len(line)} characters)"
 
 
 def _announced() -> dict[str, dict[str, EntryPoint]]:
@@ -76,7 +89,7 @@ def find_game(text: str) -> GameClass:
 
 
 def _from_file(file: Path, name: str) -> GameClass:
-    if not file.is_file():
+    if not is_file(file):
         message = f"there is no file {file}"
         raise Problem(message)
     folder = str(file.resolve().parent)
@@ -97,14 +110,26 @@ def _from_file(file: Path, name: str) -> GameClass:
 
 def _import(module: str, shown: str) -> ModuleType:
     try:
-        return import_module(module)
+        return importlib.import_module(module)
     except (Exception, SystemExit) as error:
-        # Leave out the lines of this file and of Python's own import.
-        hidden = (f'"{__file__}"', "importlib")
-        lines = traceback.format_exception(error, chain=False)
-        report = "".join(line for line in lines if not any(part in line for part in hidden))
-        message = f"{shown} cannot be loaded.\n{printable(report.rstrip())}"
+        message = f"{shown} cannot be loaded.\n{printable(_report(error).rstrip())}"
         raise Problem(message) from error
+
+
+def _report(error: BaseException) -> str:
+    """Write an error and its causes, without the lines of this file and of Python's own import."""
+    found = traceback.TracebackException.from_exception(error)
+    left = [found]
+    while left:
+        one = left.pop()
+        kept = [frame for frame in one.stack if not _imports(frame.filename)]
+        one.stack = traceback.StackSummary.from_list(kept)
+        left.extend(other for other in (one.__cause__, one.__context__) if other is not None)
+    return "".join(found.format())
+
+
+def _imports(file: str) -> bool:
+    return file in {__file__, importlib.__file__} or file.startswith("<frozen importlib")
 
 
 def _class_in(module: ModuleType, name: str, shown: str) -> GameClass:

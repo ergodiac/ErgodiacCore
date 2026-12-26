@@ -80,7 +80,7 @@ def run(options: argparse.Namespace) -> int:
     if cast("bool", options.json):
         print(json.dumps(_plain(report), indent=2))
     else:
-        print(printable(str(report)))
+        print(printable(str(report), whole=True))
     return 0 if report.passed else 1
 
 

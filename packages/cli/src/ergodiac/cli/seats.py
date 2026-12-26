@@ -2,21 +2,40 @@
 
 import shutil
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
+from typing import final
 
 from ergodiac.cli.bots import bot_source, check_file, check_files
+from ergodiac.cli.files import is_file
 from ergodiac.cli.problem import Problem
 from ergodiac.core.boundary import Description
 from ergodiac.engine import BotEntry
 
-__all__ = ["RANDOM", "seat_bots"]
+__all__ = ["RANDOM", "NamedBot", "find_bots"]
 
 RANDOM = "random"
 """The name of the built-in bot, which plays random legal moves."""
 
 
-def seat_bots(named: Sequence[str], about: Description, scratch: Path) -> tuple[BotEntry, ...]:
-    """Give every seat a bot. The seats that are left get the random bot.
+@final
+@dataclass(frozen=True, slots=True)
+class NamedBot:
+    """A bot that the user has named.
+
+    Attributes:
+        text: What to type to get it again.
+        entry: The bot.
+        file: The user's file, if only that file was copied and not its folder.
+    """
+
+    text: str
+    entry: BotEntry
+    file: Path | None = None
+
+
+def find_bots(named: Sequence[str], about: Description, scratch: Path) -> tuple[NamedBot, ...]:
+    """Find a bot for every seat. The seats that are left get the random bot.
 
     Args:
         named: What the user named: folders with a `bot.py`, `.py` files, or `random`.
@@ -34,23 +53,25 @@ def seat_bots(named: Sequence[str], about: Description, scratch: Path) -> tuple[
         raise Problem(message)
     missing = max(0, about.min_players - len(named))
     return tuple(
-        _entry(text, scratch / str(seat)) for seat, text in enumerate([*named, *[RANDOM] * missing])
+        _find(text, scratch / str(seat)) for seat, text in enumerate([*named, *[RANDOM] * missing])
     )
 
 
-def _entry(text: str, scratch: Path) -> BotEntry:
+def _find(text: str, scratch: Path) -> NamedBot:
     path = Path(text)
     if text == RANDOM and not path.exists():
         scratch.mkdir()
         _ = (scratch / "bot.py").write_text(bot_source(RANDOM), encoding="utf-8")
-        return BotEntry(name=RANDOM, folder=scratch)
+        return NamedBot(text, BotEntry(name=RANDOM, folder=scratch))
+    if path.name == "bot.py" and is_file(path):
+        path = path.parent  # With the files beside it, which it may import.
     if path.is_dir():
-        if not (path / "bot.py").is_file():
+        if not is_file(path / "bot.py"):
             message = f"the folder {path} has no bot.py"
             raise Problem(message)
         check_files(path)
-        return BotEntry(name=path.resolve().name or "bot", folder=path)
-    if path.suffix != ".py" or not path.is_file():
+        return NamedBot(text, BotEntry(name=path.resolve().name or "bot", folder=path))
+    if path.suffix != ".py" or not is_file(path):
         message = (
             f"there is no bot {text!r} here. A bot is a folder with a bot.py, one .py file, "
             f"or {RANDOM}. This creates one: ergodiac new mybot"
@@ -59,6 +80,10 @@ def _entry(text: str, scratch: Path) -> BotEntry:
     check_file(path)
     # The file may lie among many others that have nothing to do with it, so it gets its own folder.
     scratch.mkdir()
-    _ = shutil.copy(path, scratch / path.name)
-    name = path.resolve().parent.name if path.stem == "bot" else path.stem
-    return BotEntry(name=name or "bot", folder=scratch, command=("python", path.name))
+    try:
+        _ = shutil.copyfile(path, scratch / path.name)
+    except OSError as error:
+        message = f"{path} cannot be read: {error.strerror or error}"
+        raise Problem(message) from error
+    entry = BotEntry(name=path.stem, folder=scratch, command=("python", path.name))
+    return NamedBot(text, entry, path)

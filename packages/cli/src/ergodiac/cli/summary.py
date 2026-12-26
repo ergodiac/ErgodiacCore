@@ -1,9 +1,9 @@
 """What `ergodiac match` prints about a match."""
 
 import math
-import re
 
 from ergodiac.cli.find import printable
+from ergodiac.cli.hints import own_lines
 from ergodiac.cli.play import Played
 from ergodiac.core.boundary import Description
 from ergodiac.core.outcome import Outcome
@@ -12,9 +12,6 @@ __all__ = ["places", "show_failures", "show_log", "show_match", "words"]
 
 _MOST_FAILURES = 10
 _LOG_LINES = 15
-# How the SDK, and Python when the time is up, start a report about the bot's own code.
-_REPORTS = ("Your code failed", "Timeout (")
-_SDK_LINE = re.compile(r'\s*File ".*ergodiac[/\\]sdk[/\\]\w+\.py", line ')
 
 
 def show_match(played: Played, about: Description, *, whole_logs: bool) -> None:
@@ -47,7 +44,13 @@ def _show_scores(played: Played, outcome: Outcome, about: Description) -> None:
     for seat, slowest in enumerate(played.slowest_ms):
         texts = (played.names[seat], scores[seat], results[seat])
         name, score, result = (f"{text:{n}}" for text, n in zip(texts, widths, strict=True))
-        time = "never asked" if slowest is None else f"slowest move {math.ceil(slowest)} ms"
+        if slowest is None:
+            time = "never asked"
+        elif not played.answered[seat]:
+            late = any(f.seat == seat and f.code == "timeout" for f in played.failures)
+            time = "no answer in time" if late else "no answer"
+        else:
+            time = f"slowest move {math.ceil(slowest)} ms"
         print(f"  player {seat}  {printable(name)}  score {score}  {result}  {time}")
 
 
@@ -90,26 +93,29 @@ def show_failures(played: Played, seat: int, *, with_log: bool = True) -> None:
     who = f"player {seat} ({printable(played.names[seat])})"
     print()
     for failure in failures[:_MOST_FAILURES]:
-        if failure.step is None:
-            print(f"{who} did not start: {failure.cause}, {failure.effect}")
-        else:
-            print(f"{who}, step {failure.step}: {failure.cause}, {failure.effect}")
+        where = " did not start" if failure.step is None else f", step {failure.step}"
+        stop = "" if failure.cause.endswith((".", "!", "?")) else "."
+        print(f"{who}{where}: {failure.cause}{stop} {failure.effect}")
     if len(failures) > _MOST_FAILURES:
         print(f"{who} failed {len(failures) - _MOST_FAILURES} more times")
-    if not with_log:
-        return
-    print("From its log:" if played.logs[seat].strip() else "Its log is empty.")
-    for line in _excerpt(played.logs[seat]):
-        print(f"  {line}")
-    print()
+    if with_log:
+        print("From its log:" if played.logs[seat].strip() else "Its log is empty.")
+        lines, cut = _excerpt(played.logs[seat])
+        for line in lines:
+            print(f"  {line}")
+        if cut:
+            print(f"The log is longer. All of it is in {played.folder / f'bot{seat}.log'}")
+    if (hint := played.hints[seat]) is not None:
+        print(f"What to do: {hint}.")
+    if with_log:
+        print()
 
 
-def _excerpt(log: str) -> list[str]:
-    """Take the first report of the SDK from a log, or else the end of it."""
-    # The report of Python at the time limit also has the lines of the SDK.
-    lines = [line for line in log.splitlines() if not _SDK_LINE.match(line)]
-    reports = [i for i, line in enumerate(lines) if line.startswith(_REPORTS)]
+def _excerpt(log: str) -> tuple[list[str], bool]:
+    """Take the first report from a log, or else the end of it. Say if something was cut off."""
+    lines, reports = own_lines(log)
     if not reports:
-        return lines[-_LOG_LINES:]
+        return lines[-_LOG_LINES:], len(lines) > _LOG_LINES
     end = reports[1] if len(reports) > 1 else len(lines)
-    return lines[reports[0] : end][:_LOG_LINES]
+    lines = lines[reports[0] : end]
+    return lines[:_LOG_LINES], len(lines) > _LOG_LINES

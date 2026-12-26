@@ -7,6 +7,7 @@ from typing import cast
 from ergodiac.cli.bots import bot_source, check_name
 from ergodiac.cli.find import find_game
 from ergodiac.cli.problem import Problem
+from ergodiac.cli.shell import command
 
 __all__ = ["add_arguments", "run"]
 
@@ -34,15 +35,13 @@ def run(options: argparse.Namespace) -> int:
     except FileExistsError:
         message = f"{folder} exists already. Choose another name"
         raise Problem(message) from None
+    except FileNotFoundError:
+        message = f"the folder {folder.parent} does not exist. Create it first"
+        raise Problem(message) from None
     except OSError as error:
         message = f"{file} cannot be created: {error.strerror}"
         raise Problem(message) from error
     print(f"Created {file}. It plays random legal moves.")
-    print(f"The rules:  ergodiac games{'' if game is None else f' {_quoted(game)}'}")
-    print(f"Play it:    ergodiac match {_quoted(game or 'GAME')} {_quoted(str(folder))}")
+    print(f"The rules:  {command('games', *([] if game is None else [game]))}")
+    print(f"Play it:    {command('match', game or 'GAME', str(folder))}")
     return 0
-
-
-def _quoted(argument: str) -> str:
-    """Quote an argument with a space, as it works in every shell."""
-    return f'"{argument}"' if " " in argument else argument
