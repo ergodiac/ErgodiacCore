@@ -4,13 +4,27 @@ version = "0.0.0"
 description = "Run bot competitions for student societies."
 readme = "README.md"
 license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "The Ergodiac Authors" }]
 requires-python = ">=3.12"
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Intended Audience :: Education",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
+  "Topic :: Games/Entertainment",
+  "Typing :: Typed",
+]
 dependencies = [
-  "ergodiac-core",
-  "ergodiac-engine",
-  "ergodiac-games-kaboom",
-  "ergodiac-sdk",
-  "ergodiac-viewers",
+  "ergodiac-core==0.0.0",
+  "ergodiac-engine==0.0.0",
+  "ergodiac-games-kaboom==0.0.0",
+  "ergodiac-sdk==0.0.0",
+  "ergodiac-viewers==0.0.0",
 ]
 
 [project.scripts]
@@ -23,6 +37,8 @@ sealed_bid = "ergodiac.games.sealed_bid:SealedBid"
 take_stones = "ergodiac.games.take_stones:TakeStones"
 
 [project.urls]
+Changelog = "https://github.com/ergodiac/ErgodiacCore/blob/main/CHANGELOG.md"
+Issues = "https://github.com/ergodiac/ErgodiacCore/issues"
 Repository = "https://github.com/ergodiac/ErgodiacCore"
 
 [tool.uv.sources]
@@ -40,8 +56,12 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/ergodiac"]
 
-# The small games of the guide are also installed, so that there is something to play.
-[tool.hatch.build.targets.wheel.force-include]
-"../../examples/kuhn_poker.py" = "ergodiac/games/kuhn_poker.py"
-"../../examples/sealed_bid.py" = "ergodiac/games/sealed_bid.py"
-"../../examples/take_stones.py" = "ergodiac/games/take_stones.py"
+# The small games of the guide are also installed, so that there is something to play. They are in
+# examples/ of the repository, and in examples/ of the source archive: build_games.py finds them.
+[tool.hatch.build.targets.wheel.hooks.custom]
+path = "build_games.py"
+
+[tool.hatch.build.targets.sdist.force-include]
+"../../examples/kuhn_poker.py" = "examples/kuhn_poker.py"
+"../../examples/sealed_bid.py" = "examples/sealed_bid.py"
+"../../examples/take_stones.py" = "examples/take_stones.py"

@@ -3,9 +3,9 @@
 Optional Rust versions of a few Ergodiac components, such as the bot supervisor. Everything here
 also exists in Python, and Ergodiac works without this package. Linux wheels only for now.
 
-**Status:** a placeholder that reports its version. Pre-alpha, and nothing is published yet.
+**Status:** a placeholder that reports its version. Pre-alpha, and not on PyPI.
 
-**Does not belong here:** anything without a Python version in another package.
+For contributors: **does not belong here:** anything without a Python version in another package.
 
 This package is not a member of the uv workspace, so that working on the Python packages does not
 need a Rust toolchain. The Rust code is in `crates/`.

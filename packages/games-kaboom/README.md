@@ -2,8 +2,8 @@
 
 Kaboom, the reference card game: rules, configuration and baseline bots.
 
-**Status:** empty. Pre-alpha, and nothing is published yet.
+**Status:** pre-alpha, and empty so far. Names may still change.
 
-**Does not belong here:** Imports from `ergodiac.engine`. A game never calls into the runner.
+For contributors: **does not belong here:** imports from `ergodiac.engine`. A game never calls into the runner.
 
 Part of [Ergodiac](https://github.com/ergodiac/ErgodiacCore). Licensed under Apache-2.0.

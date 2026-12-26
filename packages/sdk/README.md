@@ -53,8 +53,8 @@ two files goes to the bot, as its own arguments. `author_files` of `run_match`
 - The names are those of the [protocol](https://github.com/ergodiac/ErgodiacCore/blob/main/specs/protocol/README.md),
   which is all you need to write a bot without this package.
 
-**Status:** it works, but names may still change. Pre-alpha, and nothing is published yet.
+**Status:** pre-alpha. It works, but names may still change.
 
-**Does not belong here:** Third-party dependencies, or imports from any other Ergodiac package. The SDK has **zero dependencies**, so that a participant can install it anywhere.
+For contributors: **does not belong here:** third-party dependencies, or imports from any other Ergodiac package. The SDK has **zero dependencies**, so that a participant can install it anywhere.
 
 Part of [Ergodiac](https://github.com/ergodiac/ErgodiacCore). Licensed under Apache-2.0.

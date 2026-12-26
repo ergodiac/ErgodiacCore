@@ -4,12 +4,28 @@ version = "0.0.0"
 description = "Replay viewers for Ergodiac."
 readme = "README.md"
 license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "The Ergodiac Authors" }]
 requires-python = ">=3.12"
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Intended Audience :: Education",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
+  "Topic :: Games/Entertainment",
+  "Typing :: Typed",
+]
 dependencies = [
-  "ergodiac-core",
+  "ergodiac-core==0.0.0",
 ]
 
 [project.urls]
+Changelog = "https://github.com/ergodiac/ErgodiacCore/blob/main/CHANGELOG.md"
+Issues = "https://github.com/ergodiac/ErgodiacCore/issues"
 Repository = "https://github.com/ergodiac/ErgodiacCore"
 
 [tool.uv.sources]

@@ -22,8 +22,13 @@ look for a mistake in your bot, play that match again for your bot alone, with
 
 Bots run as ordinary programs with your own rights, so only run bots that you trust.
 
-**Status:** in progress. Pre-alpha, and nothing is published yet.
+**Status:** pre-alpha. Names may still change.
 
-**Does not belong here:** Logic that a library user would also need. That belongs in the package it concerns.
+```sh
+pip install ergodiac
+ergodiac --version
+```
+
+For contributors: **does not belong here:** logic that a library user would also need. That belongs in the package it concerns.
 
 Part of [Ergodiac](https://github.com/ergodiac/ErgodiacCore). Licensed under Apache-2.0.
