@@ -251,6 +251,7 @@ source = { editable = "packages/cli" }
 dependencies = [
     { name = "ergodiac-core" },
     { name = "ergodiac-engine" },
+    { name = "ergodiac-games-kaboom" },
     { name = "ergodiac-sdk" },
     { name = "ergodiac-viewers" },
 ]
@@ -259,6 +260,7 @@ dependencies = [
 requires-dist = [
     { name = "ergodiac-core", editable = "packages/core" },
     { name = "ergodiac-engine", editable = "packages/engine" },
+    { name = "ergodiac-games-kaboom", editable = "packages/games-kaboom" },
     { name = "ergodiac-sdk", editable = "packages/sdk" },
     { name = "ergodiac-viewers", editable = "packages/viewers" },
 ]

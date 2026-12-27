@@ -21,9 +21,9 @@ NEEDS = {
 }
 
 
-def test_every_package_with_content_is_published_once():
+def test_every_package_but_the_rust_one_is_published_once():
     published = [package for stage in STAGES.values() for package in stage]
-    assert sorted(published) == sorted(set(NEEDS) - {"ergodiac-native", "ergodiac-games-kaboom"})
+    assert sorted(published) == sorted(set(NEEDS) - {"ergodiac-native"})
 
 
 def test_each_stage_waits_for_the_one_before():
