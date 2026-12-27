@@ -26,7 +26,7 @@ _HARMLESS = {
     "keyctl": (0, -3, 1),
     "unshare": (0x10000000,),
     "io_uring_setup": (1, 0),
-    "fcntl": (0, 1025),  # Whether somebody has a lease on the input.
+    "inotify_init1": (0,),
 }
 
 
@@ -94,13 +94,17 @@ def look(told: Told) -> dict[str, object]:
         "unix": (socket.AF_UNIX, "\0" + told["name"]),
         "virtual machine": (_VSOCK, (2, 1)),
     }
+    calls = [name for name, a in _HARMLESS.items() if _works(_call, told["calls"][name], *a)]
+    with Path(__file__).open() as file:  # Whether somebody has a lease on it.
+        if _works(_call, told["calls"]["fcntl"], file.fileno(), 1025):
+            calls.append("fcntl")
     return {
         "read": [path for path in told["paths"] if _works(_read, path)],
         "written": _works(Path("written").write_text, "x"),
         "open": [number for number in range(3, 256) if _works(os.fstat, number)],
         "environment": sorted(os.environ),
         "runner": _works(os.kill, told["runner"], 0),
-        "calls": [name for name, a in _HARMLESS.items() if _works(_call, told["calls"][name], *a)],
+        "calls": calls,
         "network": [name for name, address in addresses.items() if _works(_connect, *address)],
         "sockets": [family for family in (2, 10, 16, 17, _VSOCK) if _works(_open_socket, family)],
         "cores": len(os.sched_getaffinity(0)) if sys.platform == "linux" else 0,

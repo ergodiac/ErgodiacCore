@@ -56,9 +56,12 @@ CALLS: Final[dict[str, tuple[int, int]]] = {
     "ioprio_set": (251, 30),
     # A bot belongs to the user who owns the files that all bots share, such as those of Python. It
     # could watch who reads them, or make the next reader wait for the disk.
+    "inotify_init1": (294, 26),
     "inotify_add_watch": (254, 27),
     "fanotify_init": (300, 262),
     "fadvise64": (221, 223),
+    # The whole computer shares how many of these there can be.
+    "io_setup": (206, 0),
     # These depend on their arguments, or are answered in another way.
     "clone": (56, 220),
     "clone3": (435, 435),
@@ -68,6 +71,9 @@ CALLS: Final[dict[str, tuple[int, int]]] = {
     "socketpair": (53, 199),
 }
 """The number of each call on x86-64 and on ARM."""
+
+_ONLY_X86 = {"inotify_init": 253}
+"""Calls that ARM does not have."""
 
 _SPECIAL = {"clone", "clone3", "fcntl", "ioctl", "socket", "socketpair"}
 
@@ -117,6 +123,7 @@ def make_filter(machine: str | None = None) -> bytes:
     system, column = _SYSTEMS[machine]
     allow, refuse = (_RETURN, 0, 0, _ALLOW), (_RETURN, 0, 0, _REFUSE)
     number = {name: numbers[column] for name, numbers in CALLS.items()}
+    number |= _ONLY_X86 if machine == "x86_64" else {}
     only_unix = (_LOAD, 0, 0, _FIRST), (_EQUAL, 0, 1, _UNIX), allow, refuse
     steps: list[_Step] = [
         # A program for another processor would have other numbers.

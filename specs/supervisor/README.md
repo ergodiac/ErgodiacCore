@@ -105,8 +105,12 @@ only the organiser and that bot's author may see them. If they cannot be kept, t
   environment is passed on except what is needed to find programs, and on Windows `SystemRoot` and
   `SystemDrive`, without which many programs fail. Settings that limit numeric libraries to one thread
   are added.
-- Behind the fence a bot may have 1,024 files open, or fewer if the runner may have fewer. It can raise
-  the limit itself.
+- Behind the fence a bot may have 1,024 files open, or fewer if the runner may have fewer. It must not be
+  able to raise the limit.
+- A bot can send open files to itself and leave them on the way. Linux counts them for all programs of the
+  user, and refuses to send more for a program that may have fewer files open. So whatever starts the bots
+  must get the highest limit that the runner can ask for. That should be at least 65,536. It is usually
+  524,288.
 - A command that starts with `python` or `python3` uses the Python that runs the match, on every system.
   Any other program is found through `PATH`, or in the bot's folder if its name has a `/`.
 - The bot must be able to load other files from its own folder. For Python, this rules out `-I`.
@@ -190,12 +194,13 @@ system. The replay's header records it.
 - A bot belongs to the user who owns the files that it is shown, and may share them with other bots. So the
   fence must refuse calls that act on a file which is open only for reading: of `fcntl`, everything
   but copying open files, their flags and locks (a lease makes all others wait for the file, and a hint stays
-  for a later bot to read), and also `inotify`, `fanotify` and `posix_fadvise`.
+  for a later bot to read), and also `inotify`, `fanotify` and `posix_fadvise`. It must also refuse `io_setup`,
+  because the whole computer shares how many of these there can be.
 - These remain, and are accepted: locks, which hold up only programs that ask for the same lock; seeing or
   changing which parts of a file are in the computer's memory (`madvise`, `mincore`), which costs others at
   most the time to read them again; and writing out what waits for the disk (`sync`).
-- Two threads of one processor core count as one core. If matches run side by side, the organiser must
-  give each of them other cores.
+- Two threads of one processor core count as one core, also if the organiser names the cores. If matches
+  run side by side, the organiser must give each of them other cores.
 - If something around the bot fails, such as the fence, the fact is `not_started`, and the bot is not the
   cause.
 - The fence must also hide the services of the system. Otherwise a bot can ask one of them to start a
