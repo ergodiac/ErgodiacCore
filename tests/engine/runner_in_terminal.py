@@ -36,8 +36,10 @@ programs = [
 ]
 supervisor = ProcessSupervisor(programs, PlainLauncher())
 echo, terminal = supervisor.start()
-say("reader", fact(terminal, 20).line.decode())
+ready = fact(terminal, 20).line.decode()
+# The test sends Ctrl-C as soon as it reads this, so it can come before `say` returns.
 try:
+    say("reader", ready)
     say("typed", input())
     say("reader", fact(terminal, 0.2).kind)
     time.sleep(60)
