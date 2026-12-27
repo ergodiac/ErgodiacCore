@@ -5,8 +5,9 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 import pytest
@@ -320,10 +321,21 @@ def test_children_end_with_the_bot(mode):
 # What a bot can see.
 
 
+def read_all(file):
+    """Read what a terminal shows, until no program uses it."""
+    with suppress(OSError):  # How Linux says that this is the end.
+        while os.read(file, 1024):
+            pass
+    os.close(file)
+
+
 @contextmanager
 def in_terminal(*arguments):
     """Start a runner with a terminal of its own. Give it, its keyboard, and what it says."""
     keyboard, screen = os.openpty()
+    # As a terminal window does. On macOS, a program cannot end before all that its terminal shows
+    # has been read, not even if it is killed.
+    threading.Thread(target=read_all, args=(os.dup(keyboard),), daemon=True).start()
     command = [sys.executable, "runner_in_terminal.py", *arguments]
     with (
         os.fdopen(keyboard, "wb", buffering=0) as keys,
