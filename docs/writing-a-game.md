@@ -450,11 +450,11 @@ def sensible(request: Request) -> dict[str, object]:
     return {"kind": "take", "count": stones % 4 or 1}
 
 
-report = check_game(TakeStones, player=sensible)
+report = check_game(TakeStones, player=sensible, seconds=60, matches=1000)
 ```
 
 ```sh
-ergodiac check mygame.py:TakeStones --player mygame.py:sensible
+ergodiac check mygame.py:TakeStones --player mygame.py:sensible --seconds 60 --matches 1000
 ```
 
 Your function plays a quarter of the matches alone, and a quarter are random. In the others it starts,
@@ -462,6 +462,11 @@ and from some step on, one move in eight or every move is random. So it must als
 in a position that it would never reach itself. The same request must always get the same action: do
 not use random numbers or remember earlier requests. If the function fails or returns an illegal
 action, you get a `PlayerError`, which holds the request, and the game is not blamed.
+
+`seconds=` says how long each check may take. The default is about ten seconds, and there are about
+ten checks. A check stops at `seconds` or at `matches`, whichever comes first, so raise both for a long
+run before an event. With either option, the report also lists the phases that were reached, and how
+often. If one of your phases is not in the list, no check has tested it.
 
 An organiser runs the same checker before an event. [`specs/games/README.md`](../specs/games/README.md)
 lists the checks.

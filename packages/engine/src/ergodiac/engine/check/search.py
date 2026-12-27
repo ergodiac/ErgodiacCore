@@ -70,6 +70,7 @@ def search(
     matches: int,
     shorten: int = 150,
     choices: int = _CHOICES,
+    seconds: float | None = None,
 ) -> Result:
     """Try a test on many matches.
 
@@ -80,6 +81,7 @@ def search(
         matches: How many matches to play.
         shorten: How many more matches to play after a failure, to find a shorter one.
         choices: How many choices of a match Hypothesis makes.
+        seconds: When to stop. The default is about ten seconds.
 
     Returns:
         What was found.
@@ -88,7 +90,7 @@ def search(
         PlayerError: If the player made a mistake. The search stops at once.
     """
     result = Result()
-    ends = time.monotonic() + _MOST_SECONDS
+    ends = time.monotonic() + (_MOST_SECONDS if seconds is None else seconds)
     left = shorten
     stopped = False
     mistakes: list[PlayerError] = []
@@ -149,19 +151,22 @@ def search(
     return result
 
 
-def sweep(test: Callable[[Chooser], int], *, name: str, times: int) -> Result:
+def sweep(
+    test: Callable[[Chooser], int], *, name: str, times: int, seconds: float | None = None
+) -> Result:
     """Run a test on matches that have been played, without Hypothesis, up to the first failure.
 
     Args:
         test: As for `search`.
         name: Decides the random choices.
         times: How often to run it.
+        seconds: As for `search`.
 
     Returns:
         What was found.
     """
     result = Result()
-    ends = time.monotonic() + _MOST_SECONDS
+    ends = time.monotonic() + (_MOST_SECONDS if seconds is None else seconds)
     rest = random.Random(name)  # noqa: S311  # reason: only test matches use it, never a real one
     chooser = Chooser(rest.randrange, budget=0)
     for _ in range(times):

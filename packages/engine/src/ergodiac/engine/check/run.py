@@ -1,8 +1,9 @@
 """Runs every check on a game, and writes the report."""
 
+import math
 import threading
 from collections.abc import Callable, Iterable, Mapping
-from itertools import cycle, islice
+from itertools import count, cycle, islice
 from typing import cast, final
 
 from pydantic import ValidationError
@@ -17,6 +18,7 @@ from ergodiac.engine.check.process import Again
 from ergodiac.engine.check.report import CODES, Finding, Report
 from ergodiac.engine.check.rules import (
     Matches,
+    Played,
     Survey,
     answers,
     ends,
@@ -49,6 +51,9 @@ __all__ = ["check_game"]
 _STEPS_FOR_ENDS = 30_000
 # How many matches the player plays alone at the start.
 _REHEARSALS = 5
+# How many bytes of answers a run keeps if the caller chose the time. In memory it is much more.
+_MOST_KEPT = 30_000_000
+_A_DAY = 86_400
 
 
 def _describe(game: GameClass, config: JsonObject) -> tuple[Description, bytes]:
@@ -103,11 +108,15 @@ type _Test = Callable[[Matches, Chooser], int]
 class _Run:
     """One run of the checker."""
 
-    def __init__(self, subject: Subject, matches: int, shorten: int, seed: int) -> None:
+    def __init__(
+        self, subject: Subject, matches: int, shorten: int, seed: int, seconds: float | None
+    ) -> None:
         self.subject = subject
         self.matches = matches
         self.most_shorter = shorten
         self.seed = seed
+        self.seconds = seconds
+        self.most_kept = math.inf if seconds is None else _MOST_KEPT
         self.findings: dict[str, Finding] = {}
         self.counted = dict.fromkeys(CODES, 0)
         self.not_tested: dict[str, str] = {}
@@ -117,7 +126,11 @@ class _Run:
         """Search for a failure of one rule, and note the result."""
         name = f"{self.seed} {code}"
         limits = {"shorten": self.most_shorter, **limits}
-        self.note(code, search(test, name=name, matches=self.matches, **limits))
+        self.note(code, self.search(test, name=name, **limits))
+
+    def search(self, test: Callable[[Chooser], int], *, name: str, **limits: int) -> Result:
+        """Call `search` with the limits of this run."""
+        return search(test, name=name, seconds=self.seconds, **{"matches": self.matches, **limits})
 
     def shorten(self, code: str, found: Result, test: Callable[[Chooser], int]) -> None:
         """Note what was found for one rule. If it failed, look for a shorter match first."""
@@ -126,7 +139,7 @@ class _Run:
             most = min(5, self.most_shorter) if code == "speed" else self.most_shorter
             # The first four make the same choices as the survey, so they find the same failure.
             name = f"{self.seed} survey"
-            again = search(test, name=name, matches=self.matches, shorten=most)
+            again = self.search(test, name=name, shorten=most)
             found.broken = shorter(found.broken, again.broken)
         self.note(code, found)
 
@@ -154,10 +167,8 @@ class _Run:
         with Again(subject.game) as again:
             if subject.player is not None:
                 self._rehearse(subject.player, failed)
-            survey = Survey(subject)
-            result = search(
-                survey.play, name=f"{self.seed} survey", matches=self.matches, shorten=0
-            )
+            survey = Survey(subject, Played(self.most_kept))
+            result = self.search(survey.play, name=f"{self.seed} survey", shorten=0)
             for code, test in (
                 ("answers", answers),
                 ("legal", legal),
@@ -166,14 +177,16 @@ class _Run:
             ):
                 found = Result(survey.broken.get(code), survey.counted[code], result.trouble)
                 self.shorten(code, found, lambda chooser, test=test: test(subject, chooser))
-            lengths = sorted(len(table.replies) for table in survey.played)
+            lengths = sorted(survey.played.lengths)
             usual = lengths[len(lengths) // 2] if lengths else 1
             if subject.player is not None:
                 # Half of the matches may be short, but players must also forfeit late.
                 usual = max(usual, subject.length)
-            played = _mixed(survey.played, self._with_failures(usual))
+            more = self._with_failures(usual)
+            played = _mixed(survey.played.kept, more.kept)
             again.send(subject.config, subject.described, played)
-            self._replayed(survey, played, result.trouble, failed)
+            total = len(survey.played.lengths) + len(more.lengths)
+            self._replayed(survey, played, total, result.trouble, failed)
             self.check("forfeits", lambda chooser: forfeits(subject, chooser, usual, failed))
             self._ends(survey.played, failed)
             # The matches so far show whether there is anything to test.
@@ -214,11 +227,7 @@ class _Run:
             table = subject.table(chooser)
             table.mixture = Mixture(None)
             try:
-                for _ in play(table, chooser):
-                    pass
-            except GameError as error:
-                failed.append(wrong_answer(table, error))
-                raise
+                _play_on(table, chooser, failed)
             finally:
                 subject.length = max(subject.length, len(table.replies))
             for position, replies in zip(table.positions, table.replies, strict=False):
@@ -231,24 +240,27 @@ class _Run:
                         raise player_mistake(message, request)
             return 1
 
-        _ = sweep(one, name=f"{self.seed} player", times=_REHEARSALS)
+        _ = sweep(one, name=f"{self.seed} player", times=_REHEARSALS, seconds=self.seconds)
 
-    def _with_failures(self, usual: int) -> list[Table]:
+    def _with_failures(self, usual: int) -> Played:
         """Play some matches in which bots fail, for the checks that play a match again."""
-        played: list[Table] = []
+        # There are fewer of these than of the others, so they get less room.
+        played = Played(self.most_kept / 2)
 
         def one(chooser: Chooser) -> int:
-            played.append(self.subject.played(chooser, min(usual, self.subject.most_steps)))
+            played.add(self.subject.played(chooser, min(usual, self.subject.most_steps)))
             return 1
 
         # A match that fails is reported by the check `forfeits`.
-        _ = sweep(one, name=f"{self.seed} failures", times=(self.matches + 2) // 3)
+        times = (self.matches + 2) // 3
+        _ = sweep(one, name=f"{self.seed} failures", times=times, seconds=self.seconds)
         return played
 
     def _replayed(
         self,
         survey: Survey,
         played: list[Table],
+        total: int,
         trouble: str | None,
         failed: list[BrokenError],
     ) -> None:
@@ -257,6 +269,7 @@ class _Run:
         Args:
             survey: The matches of the survey.
             played: Those that went well, and some in which bots failed.
+            total: How many there were before some were dropped. New ones take their place.
             trouble: Why a match of the survey could not be used.
             failed: Gets the matches that fail only after a change to a draw or an action.
         """
@@ -264,11 +277,20 @@ class _Run:
 
         def replay(code: str, test: _Test, *, share: int = 1) -> Result:
             """Test the matches that went well, if there are any."""
-            times = (len(played) + share - 1) // share
+            used = count()
+
+            def match(chooser: Chooser) -> Table:
+                if total == len(played) or next(used) < len(played):
+                    return next(matches)
+                table = self.subject.table(chooser)
+                _play_on(table, chooser, failed)
+                return table
+
             result = sweep(
-                lambda chooser: test(lambda: next(matches), chooser),
+                lambda chooser: test(lambda: match(chooser), chooser),
                 name=f"{self.seed} {code}",
-                times=times,
+                times=(total + share - 1) // share,
+                seconds=self.seconds,
             )
             result.trouble = result.trouble or (None if played else trouble)
             return result
@@ -321,7 +343,7 @@ class _Run:
             "files or global variables."
         )
         try:
-            steps = again.difference()
+            steps = again.difference(self.seconds)
         except GameError as error:
             self.findings["repeatable"] = Finding("repeatable", f"{error}. {advice}", None)
             return
@@ -333,14 +355,15 @@ class _Run:
             # A game that only this process can load may depend on something outside it.
             self.missed = self.missed or again.failed
 
-    def _ends(self, played: list[Table], failed: list[BrokenError]) -> None:
+    def _ends(self, played: Played, failed: list[BrokenError]) -> None:
         """Count the matches that ended, and play some more to their end."""
         subject = self.subject
-        ended = sum(table.position.over for table in played)
-        left = [_STEPS_FOR_ENDS, _STEPS_FOR_ENDS]
+        ended = played.ended
+        steps = max(_STEPS_FOR_ENDS, int(_STEPS_FOR_ENDS / 10 * (self.seconds or 0)))
+        left = [steps, steps]
         # Hypothesis likes to repeat a choice, and a player who always does the same may play for
         # ever. So it chooses only the seeds here.
-        result = search(
+        result = self.search(
             lambda chooser: ends(subject, chooser, left, failed),
             name=f"{self.seed} ends",
             matches=max(self.matches - ended, min(self.matches, 10)),
@@ -349,6 +372,16 @@ class _Run:
         )
         result.counted += ended
         self.note("ends", result)
+
+
+def _play_on(table: Table, chooser: Chooser, failed: list[BrokenError]) -> None:
+    """Play a match to its end, and note it if the game fails."""
+    try:
+        for _ in play(table, chooser):
+            pass
+    except GameError as error:
+        failed.append(wrong_answer(table, error))
+        raise
 
 
 def _mixed(many: list[Table], few: list[Table]) -> list[Table]:
@@ -428,6 +461,7 @@ def check_game(
     matches: int = 100,
     shorten: int = 150,
     seed: int = 0,
+    seconds: float | None = None,
 ) -> Report:
     """Test a game against the rules in `specs/games/README.md`.
 
@@ -451,18 +485,24 @@ def check_game(
         shorten: How many more matches a check plays after a failure, to find a shorter one. With 0,
             a broken game is tested much faster, but the steps to repeat a failure may be many.
         seed: Decides the random choices. Another seed gives other matches.
+        seconds: How long each check may take, for a long run before an event. The default is about
+            ten seconds, and there are about ten checks. Raise `matches` as well, because a check
+            stops at whichever limit comes first.
 
     Returns:
         The report. Print it to read it.
 
     Raises:
         ConfigError: If the settings are wrong.
-        ValueError: If `matches` is less than 1, `shorten` is negative, or an example is not an
-            action.
+        ValueError: If `matches` is less than 1, `shorten` is negative, `seconds` is not more than 0
+            or is more than a day, or an example is not an action.
         PlayerError: If the player fails or returns an illegal action. It is a `ValueError`.
     """
     if matches < 1 or shorten < 0:
         message = "matches must be at least 1, and shorten at least 0"
+        raise ValueError(message)
+    if seconds is not None and not 0 < seconds <= _A_DAY:
+        message = f"seconds must be more than 0, and at most {_A_DAY}"
         raise ValueError(message)
     settings = cast("JsonObject", dict(config or {}))
     try:
@@ -472,7 +512,7 @@ def check_game(
     subject = Subject(game, settings, about, described, _actions(examples))
     if player is not None:
         subject.player, subject.most_steps = player, MOST_STEPS_WITH_PLAYER
-    run = _Run(subject, matches, shorten, seed)
+    run = _Run(subject, matches, shorten, seed, seconds)
     _in_thread(run.everything)
     return Report(
         game=about.name,
@@ -483,4 +523,5 @@ def check_game(
         not_tested=run.not_tested,
         slowest_ms=subject.slowest_ms,
         largest_bytes=subject.largest_bytes,
+        phases={} if player is None and seconds is None else subject.phases,
     )

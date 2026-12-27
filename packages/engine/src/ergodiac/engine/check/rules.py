@@ -33,6 +33,7 @@ from ergodiac.engine.check.table import (
 
 __all__ = [
     "Matches",
+    "Played",
     "Survey",
     "answers",
     "ends",
@@ -98,6 +99,33 @@ def legal(subject: Subject, chooser: Chooser) -> int:
 
 
 @final
+class Played:
+    """Matches that went well, for the checks that play a match again.
+
+    A match takes many times the size of its answers in memory. So a long run keeps only the first.
+
+    Attributes:
+        kept: The matches that are still there.
+        lengths: The number of steps of each match, also of those that were not kept.
+        ended: How many of all the matches came to their end.
+    """
+
+    def __init__(self, most_bytes: float) -> None:
+        self.kept: list[Table] = []
+        self.lengths: list[int] = []
+        self.ended = 0
+        self._left = most_bytes
+
+    def add(self, table: Table) -> None:
+        """Note a match, and keep it if there is still room."""
+        self.lengths.append(len(table.replies))
+        self.ended += table.position.over
+        if self._left > 0:
+            self.kept.append(table)
+            self._left -= sum(len(answer) for _, answer in table.log)
+
+
+@final
 class Survey:
     """Plays the matches that serve for most of the checks, and tests four of them on the way.
 
@@ -107,9 +135,9 @@ class Survey:
         broken: The first failure of each, and of `questions` if the library noticed it.
     """
 
-    def __init__(self, subject: Subject) -> None:
+    def __init__(self, subject: Subject, played: Played) -> None:
         self.subject = subject
-        self.played: list[Table] = []
+        self.played = played
         self.counted: dict[str, int] = dict.fromkeys(("answers", "legal", "score", "speed"), 0)
         self.broken: dict[str, BrokenError] = {}
 
@@ -133,7 +161,7 @@ class Survey:
                 _ = self.broken.setdefault("legal", broken)
             raise
         self.counted["answers"] += 1
-        self.played.append(table)
+        self.played.add(table)
         return 1
 
     def _test(self, code: str, table: Table, test: Callable[[Table], None]) -> None:
