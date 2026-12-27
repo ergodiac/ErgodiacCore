@@ -2,6 +2,7 @@
 
 import re
 import sys
+import tempfile
 from functools import partial
 from pathlib import Path
 
@@ -158,6 +159,19 @@ def test_a_bot_that_does_not_start_is_no_match(folder, capsys):
     assert "player 0 (broken) did not start: " in out
     assert 'File "broken.py", line 1' in out
     assert "No module named 'nunpy'" in out
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="links need a permission on Windows")
+def test_a_temporary_folder_behind_a_link_is_not_shown(folder, tmp_path, monkeypatch, capsys):
+    # As on macOS, where /var is a link, and is also a part of its real path, /private/var.
+    link = tmp_path / "var"
+    real = tmp_path / f"private{link}"
+    real.mkdir(parents=True)
+    link.symlink_to(real)
+    monkeypatch.setattr(tempfile, "tempdir", str(link))
+    (folder / "broken.py").write_text("import nunpy\n")
+    _, out, _ = play(capsys, "take_stones", "broken.py")
+    assert 'File "broken.py", line 1' in out
 
 
 def test_a_game_with_its_own_rule_says_so(bot, games, capsys):
