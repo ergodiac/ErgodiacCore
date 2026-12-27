@@ -111,11 +111,14 @@ from ergodiac.engine.supervisor import Fence
 run_match(request, game, replay, launcher=Fence(cores=[0, 1]))
 ```
 
+Two numbers can be threads of one core, and then count as one. `Fence(cores=[0, 1]).cores` says how many bots
+get a core of their own.
+
 ## Helping an author
 
 `author_files=Path("logs")` keeps what each bot was sent, and what it wrote to standard error, in a folder
-that exists and is empty. Give each author only the files of their own bot: `bot0` belongs to player 0. They
-can repeat the match for their bot alone:
+that exists. It never replaces the files of an earlier match, so use a new folder each time. Give each author
+only the files of their own bot: `bot0` belongs to player 0. They can repeat the match for their bot alone:
 
 ```sh
 python bot.py < bot0.jsonl

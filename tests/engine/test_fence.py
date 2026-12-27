@@ -303,10 +303,11 @@ def test_a_bot_cannot_watch_a_file(fence, tmp_path):
 import ctypes, os
 call = ctypes.CDLL(None)
 file = os.open("shared", os.O_RDONLY)
-print(call.inotify_add_watch(call.inotify_init(), b"shared", 0x20), call.fanotify_init(0x200, 0),
-      call.posix_fadvise(file, ctypes.c_long(0), ctypes.c_long(0), 4), flush=True)
+print(call.inotify_init(), call.inotify_init1(0), call.inotify_add_watch(file, b"shared", 0x20),
+      call.fanotify_init(0x200, 0), call.posix_fadvise(file, ctypes.c_long(0), ctypes.c_long(0), 4),
+      flush=True)
 """
-    assert ask(fence, tmp_path, code) == b"-1 -1 1"
+    assert ask(fence, tmp_path, code) == b"-1 -1 -1 -1 1"
 
 
 @fenced
@@ -339,9 +340,52 @@ def test_a_bot_may_open_the_usual_number_of_files_wherever_it_runs(fence):
             output, log = launched.process.communicate(timeout=30)
             launched.end()
             launched.close()
-            assert (output.split(), log) == ([b"%d" % expected, b"%d" % most], b"")
+            assert (output.split(), log) == ([b"%d" % expected] * 2, b"")
     finally:
         resource.setrlimit(resource.RLIMIT_NOFILE, (now, most))
+
+
+@fenced
+def test_a_bot_cannot_keep_others_from_starting(fence):
+    """The system counts the open files that a user's programs send to each other."""
+    import resource  # noqa: PLC0415  # reason: other systems do not have it
+
+    attack = """
+import resource, socket, time
+soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+resource.setrlimit(resource.RLIMIT_NOFILE, (hard, hard))
+ends = []
+sent = 0
+file = open("/dev/null")
+try:
+    while sent < 3000:
+        ends.append(socket.socketpair())
+        for _ in range(5):
+            socket.send_fds(ends[-1][0], [b"x"], [file.fileno()] * 100)
+            sent += 100
+except OSError: pass
+print(sent, flush=True)
+time.sleep(60)
+"""
+    now, most = resource.getrlimit(resource.RLIMIT_NOFILE)
+    try:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (min(most, 1024), most))
+        with Running(fence, BotProgram(("python", "-c", attack), HERE)) as (supervisor, attacker):
+            assert 1000 <= int(fact(supervisor, attacker).line) < 3000
+            assert ask(fence, HERE, "print(1, flush=True)") == b"1"
+    finally:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (now, most))
+
+
+@fenced
+def test_threads_of_one_core_do_not_count_as_two(monkeypatch, tmp_path):
+    for number, siblings in enumerate(("0,2", "1,3", "0,2", "1,3")):
+        topology = tmp_path / f"cpu{number}/topology"
+        topology.mkdir(parents=True)
+        (topology / "thread_siblings_list").write_text(f"{siblings}\n")
+    monkeypatch.setattr("ergodiac.engine.supervisor.fence._PROCESSORS", tmp_path)
+    assert [Fence(cores=c).cores for c in ([0, 2], [0, 1], [2, 0, 3, 1], [0, 0])] == [1, 2, 2, 1]
+    assert Fence(cores=[2, 0, 3, 1])._cores == [2, 3]
 
 
 # The trial has to notice a hole.
@@ -439,6 +483,15 @@ def test_only_the_group_of_a_bot_is_ever_written_to():
 
 # The filter.
 
+# This list is written out again on purpose: a call that is lost from the filter must be noticed.
+REFUSED = """
+    ptrace process_vm_readv process_vm_writev kcmp pidfd_getfd add_key request_key keyctl
+    io_uring_setup io_uring_enter io_uring_register bpf perf_event_open userfaultfd
+    mount umount2 pivot_root chroot open_tree move_mount fsopen fsconfig fsmount fspick
+    mount_setattr unshare setns sched_setaffinity sched_setattr sched_setscheduler sched_setparam
+    setpriority ioprio_set inotify_init1 inotify_add_watch fanotify_init fadvise64 io_setup
+"""
+
 
 @pytest.mark.parametrize(("system", "column"), [("x86_64", 0), ("aarch64", 1)])
 def test_the_numbers_of_the_calls_are_those_of_the_kernel(system, column):
@@ -483,6 +536,7 @@ def test_what_the_filter_decides(machine, system, column):
         return judge(program, system, CALLS[name][column], *arguments)
 
     special = {"clone", "clone3", "fcntl", "ioctl", "socket", "socketpair"}
+    assert {name for name in CALLS if name not in special} == set(REFUSED.split())
     assert {result(name) for name in CALLS if name not in special} == {refuse}
     assert result("clone3") == unknown
     # A thread, an ordinary child, and a child with its own view of the system.
@@ -493,6 +547,9 @@ def test_what_the_filter_decides(machine, system, column):
     # The kernel looks at 32 bits of these arguments, so the others must not hide anything.
     assert result("ioctl", 0, 0x1_0000_5412) == refuse
     used = {numbers[column] for numbers in CALLS.values()}
+    if machine == "x86_64":
+        assert judge(program, system, 253) == refuse  # The older `inotify_init`.
+        used.add(253)
     assert {judge(program, system, n) for n in range(500) if n not in used} == {allow}
     assert judge(program, system, 0x40000000 + 1) == refuse
     assert judge(program, 0x40000003, 1) == kill

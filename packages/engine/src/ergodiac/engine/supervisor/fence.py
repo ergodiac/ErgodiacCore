@@ -31,6 +31,7 @@ from ergodiac.engine.supervisor.trial import try_out
 __all__ = ["Fence", "FenceError", "python_folders"]
 
 _GROUPS: Final = Path("/sys/fs/cgroup")
+_PROCESSORS: Final = Path("/sys/devices/system/cpu")
 _SLICE = "app.slice"
 _BOT, _PYTHON, _PACKAGES = "/bot", "/python", "/packages"
 _TEMPORARY_BYTES = 16 << 20
@@ -49,9 +50,12 @@ _VARIABLES: Final = one_thread() | {
     "LANG": "C.UTF-8",
 }
 
-# How many files a bot may have open, unless it asks for more. This is the usual value, but some
-# runners have 524,288. A Python that knows no better way closes that many numbers, one by one, for
-# each program that it starts. That took 0.8 s, from the time that a bot has to think.
+# How many files a bot may have open. This is the usual value, but some runners have 524,288.
+# - A Python that knows no better way closes that many numbers, one by one, for each program that it
+#   starts. That took 0.8 s, from the time that a bot has to think.
+# - A bot can send open files to itself and leave them on the way. The system counts them for the
+#   whole user, and lets nobody send more who may have fewer open. `systemd-run` must send one to
+#   start a bot, so it gets the highest limit there is, and no bot can raise its own.
 _OPEN_FILES = 1024
 
 # How long systemd may take to say why a scope ended. It was up to 0.8 s when a limit was broken.
@@ -113,16 +117,26 @@ def _covers_packages(place: str) -> bool:
     return parts[1] in {"", _PACKAGES.strip("/")}
 
 
-def _physical_cores() -> list[int]:
-    """One number for each core that this program may use. Two threads of one core share it."""
-    if sys.platform != "linux":
-        return []
+def _core_of(number: int) -> str:
+    """Say which core a number belongs to. Two threads of one core share it."""
+    file = _PROCESSORS / f"cpu{number}/topology/thread_siblings_list"
+    return file.read_text().strip() if file.exists() else str(number)
+
+
+def _physical_cores(numbers: Iterable[int]) -> list[int]:
+    """Keep one number for each core, in the same order."""
     found: dict[str, int] = {}
-    for number in sorted(os.sched_getaffinity(0)):
-        file = Path(f"/sys/devices/system/cpu/cpu{number}/topology/thread_siblings_list")
-        siblings = file.read_text() if file.exists() else str(number)
-        _ = found.setdefault(siblings, number)
+    for number in numbers:
+        _ = found.setdefault(_core_of(number), number)
     return list(found.values())
+
+
+def _own_cores() -> list[int]:
+    return sorted(os.sched_getaffinity(0)) if sys.platform == "linux" else []
+
+
+def _limit_files(soft: int, hard: int) -> tuple[str, str]:
+    return "prlimit", f"--nofile={soft}:{hard}"
 
 
 def _file_of(data: bytes) -> int:
@@ -234,7 +248,8 @@ class Fence:
         Args:
             shown: More files and folders that every bot may read, by the place where it sees them.
             cores: The processor cores for the bots, by seat. The usual value is every core that
-                this program may use. Matches that run at once need different ones.
+                this program may use. Matches that run at once need different ones. Of two numbers
+                that are threads of one core, only the first is used.
 
         Raises:
             ValueError: If `shown` uses the place of the packages, which the replay names.
@@ -244,13 +259,13 @@ class Fence:
                 message = f"{place!a} is the place of the packages. Name them in the match request"
                 raise ValueError(message)
         self._shown = python_folders() | dict(shown or {})
-        self._cores = list(_physical_cores() if cores is None else cores)
+        self._cores = _physical_cores(_own_cores() if cores is None else cores)
         self._filter = make_filter()
 
     @property
     def cores(self) -> int:
         """How many bots get a core of their own."""
-        return len(set(self._cores))
+        return len(self._cores)
 
     @cached_property
     def problems(self) -> dict[str, str]:
@@ -314,6 +329,8 @@ class Fence:
             # Two more, for the processes of `bwrap` that wait outside and inside.
             bounds.append(f"TasksMax={limits.processes + 2}")
         core = ["taskset", "-c", str(self._cores[seat % len(self._cores)])] if self._cores else []
+        now, most = _open_files()
+        fewer = min(now, _OPEN_FILES)
         status, writes_status = os.pipe()
         os.set_blocking(status, False)  # reason: it takes no name
         given = [writes_status]
@@ -334,10 +351,12 @@ class Fence:
             process = subprocess.Popen(  # noqa: S603  # reason: running the bot's own program is the purpose
                 [
                     *core,
+                    *_limit_files(most, most),
                     *("systemd-run", "--user", "--scope", "--quiet"),
                     *(f"--unit={unit}", f"--slice={_SLICE}"),
                     *(word for bound in bounds for word in ("-p", bound)),
-                    *("--", "bwrap", "--args", str(given[2]), "--", *self._command(program)),
+                    *("--", *_limit_files(fewer, fewer)),
+                    *("bwrap", "--args", str(given[2]), "--", *self._command(program)),
                 ],
                 cwd="/",
                 env=_runner_environment(),
@@ -358,7 +377,7 @@ class Fence:
         finally:
             for number in given:
                 os.close(number)
-        _set_system_limits(process.pid)
+        _save_no_memory(process.pid)
         return _Fenced(process, group, status)
 
     def _sweep(self) -> None:
@@ -385,12 +404,19 @@ def _is_running(pid: int) -> bool:
     return True
 
 
-def _set_system_limits(pid: int) -> None:
-    """Do not let the system save the memory of a bot that crashes, and limit its open files."""
+def _open_files() -> tuple[int, int]:
+    """How many files this program may have open, and how many it could ask for."""
+    if sys.platform == "win32":
+        return _OPEN_FILES, _OPEN_FILES
+    import resource  # noqa: PLC0415  # reason: Windows does not have it
+
+    return resource.getrlimit(resource.RLIMIT_NOFILE)
+
+
+def _save_no_memory(pid: int) -> None:
+    """Do not let the system save the memory of a bot that crashes."""
     if sys.platform == "linux":
         import resource  # noqa: PLC0415  # reason: other systems do not have it
 
         with suppress(ProcessLookupError):
             _ = resource.prlimit(pid, resource.RLIMIT_CORE, (0, 0))
-            now, most = resource.prlimit(pid, resource.RLIMIT_NOFILE)
-            _ = resource.prlimit(pid, resource.RLIMIT_NOFILE, (min(now, _OPEN_FILES), most))
