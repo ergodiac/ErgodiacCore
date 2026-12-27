@@ -1,7 +1,9 @@
-"""Kaboom, the reference card game: rules, configuration and baseline bots."""
+"""Kaboom, the reference card game."""
 
 from importlib.metadata import version
 
-__all__ = ["__version__"]
+from ergodiac.games.kaboom.config import KaboomConfig
+
+__all__ = ["KaboomConfig", "__version__"]
 
 __version__ = version("ergodiac-games-kaboom")
