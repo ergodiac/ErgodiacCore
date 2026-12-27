@@ -9,7 +9,7 @@ from typing import final
 
 from ergodiac.core.boundary import GameError
 from ergodiac.engine.check.choose import Chooser
-from ergodiac.engine.check.table import BrokenError, StuckError
+from ergodiac.engine.check.table import BrokenError, PlayerError, StuckError
 
 try:
     from hypothesis import HealthCheck, Phase, Verbosity, given, seed, settings
@@ -83,11 +83,15 @@ def search(
 
     Returns:
         What was found.
+
+    Raises:
+        PlayerError: If the player made a mistake. The search stops at once.
     """
     result = Result()
     ends = time.monotonic() + _MOST_SECONDS
     left = shorten
     stopped = False
+    mistakes: list[PlayerError] = []
 
     @seed(int.from_bytes(hashlib.sha256(name.encode()).digest()[:8]))
     @settings(
@@ -120,6 +124,10 @@ def search(
             found = broken
         except (GameError, StuckError) as error:
             result.trouble = result.trouble or str(error)
+        except PlayerError as error:
+            # Hypothesis would look for a shorter match first.
+            mistakes.append(error)
+            raise _Enough from error
         else:
             result.counted += 0 if result.broken else counted
         if found is not None:
@@ -136,6 +144,8 @@ def search(
         # the game did not do the same twice. A failure that was found stands in any case.
         if not stopped:
             result.trouble = result.trouble or "the game did not do the same twice"
+    if mistakes:
+        raise mistakes[0]
     return result
 
 
