@@ -45,7 +45,7 @@ You need Python 3.12 or newer from [python.org](https://www.python.org/downloads
 `sudo apt install python3-venv`.) Instead of `uv pip install`, type:
 
 ```sh
-pip install ./packages/core ./packages/engine ./packages/sdk ./packages/viewers ./packages/cli
+pip install ./packages/core ./packages/engine ./packages/games-kaboom ./packages/sdk ./packages/viewers ./packages/cli
 ```
 
 </details>
@@ -187,6 +187,7 @@ move is played for you, and **the third failure loses the match**.
 
 ## Where to go next
 
+- [A bot for Kaboom](kaboom-bot.md), a card game with memory, guesses and a little nerve.
 - `ergodiac games` lists the other games. In `kuhn_poker` you have to bluff.
 - [What a bot can use](../packages/sdk/README.md): what happened between your moves, your extra time, and more.
 - [Write a game](writing-a-game.md) of your own.
