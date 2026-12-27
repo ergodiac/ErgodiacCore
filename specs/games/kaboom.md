@@ -37,7 +37,8 @@ Cards never move up to fill a gap. Everybody sees which positions are empty.
 1.6 The **pile** lies face up. Its top card is the **target**.
 
 1.7 Players sit in a ring. Turns go from each seat to the next higher one, and from the last to seat
-0. The **dealer** is a setting. The player whose turn it is, is the **active player**.
+0. The **dealer** is a setting. The player whose turn it is, is the **active player**. Until the
+   first turn, the dealer counts as the active player.
 
 1.8 **Priority order** starts with the seat after the active player and goes round the ring. The
 active player comes last.
@@ -77,14 +78,15 @@ empty. A place may be in any hand, also in the hand of a player who is out.
 4.2 After a round in which nobody tried a card, or after the last round allowed, pair-making ends.
 
 4.3 **Useless entries.** An entry is taken out, and the ones behind it move up, if its position is
-empty, if the queue names it a second time, or if the queue is already full. This is no fault. Only
-the sender is told.
+empty, if the queue names it a second time, or if the queue is already full. The first of these
+reasons counts. This is no fault. Only the sender is told.
 
 4.4 **Contests.** If several players name the same card, only one of them tries it. The others lose
-their entry, and each is told so in private. These rules decide, each only among those who are still
-equal:
+this entry, and each is told so in private, with nothing about who won. Their other entries keep
+their numbers. All contests of a round are decided before the first try. These rules decide, each
+only among those who are still equal:
 
-1. Who has it earlest in the queue.
+1. Who has it earliest in the queue.
 2. Who does **not** know the card. A blind guess is quicker than a memory.
 3. If all of them know it, who learnt it last.
 4. Priority order.
@@ -96,6 +98,7 @@ same number are tried in priority order.
 
 4.6 **Not enough cards.** An entry is skipped if the player has no free card left: cards in hand,
 less those that were already paired in this round, less those that the player owes, is zero or less.
+Whoever lost a contest for this card does not get it back.
 
 4.7 **A try.** The card is turned up for all to see.
 
@@ -114,7 +117,8 @@ less those that were already paired in this round, less those that the player ow
    for faults (8.3), by seat.
 
 4.9 **A penalty card** goes from the deck into the first empty position. Nobody looks at it, its new
-owner included. If no position is empty, the player is out.
+owner included. If no position is empty, no card is drawn, and the player is out, also when the deck
+has no card left (11.4).
 
 ## 5. Effects
 
@@ -153,10 +157,14 @@ is where, the owner included.
 ## 7. Calling Kaboom
 
 7.1 The active player may call if nobody has called yet, all players who are still in have had
-enough turns (a setting), and the turn cap is not reached.
+enough turns (a setting), and the turn cap is not reached (11.3). The turn that is being played
+counts, and so does a pass.
 
 7.2 Every other player then has one more turn. Play ends when the turn would come back to the seat
-that called.
+that called, also if that player is out by then.
+
+7.3 The caller's hand is not protected. Pairs, jacks and queens still reach it, and the caller still
+takes part in pair-making.
 
 ## 8. Faults
 
@@ -167,30 +175,34 @@ earlier one.
 8.2 **In a turn**, the drawn card is placed. This is a **pass**. The player gets a penalty card at
 once, before pair-making.
 
-8.3 **In pair-making**, the player tries nothing in this round. Every third such fault of the game
-(a setting) costs a penalty card.
+8.3 **In pair-making**, the player tries nothing in this round. Every third such fault of the same
+player (a setting), counted over the whole game, costs a penalty card.
 
 8.4 **When a card is owed**, it is chosen at random. In an effect, the rest of the effect is lost.
 In the first look, the shuffle step and the call, nothing happens.
 
-8.5 A player with too many faults in a row (a setting) is out. Any legal answer starts the count
-again. A useless entry in a queue is not a fault.
+8.5 A player who reaches a number of faults in a row (a setting, 12) is out at once, before anything
+else that follows from the fault. Any legal answer starts the count again. A useless entry in a
+queue is not a fault.
 
 ## 9. Players who are out
 
-9.1 A player is out if a card must enter their hand and no position is empty, or after too many
-faults in a row. A player who is out gets no more penalty cards.
+9.1 A player is out if a card must enter their hand and no position is empty, after too many faults
+in a row, or if the bot is taken out of the match (a forfeit). A player who is out gets no more
+penalty cards.
 
 9.2 **The hand is dealt out** on the pile, face up, one card at a time, each time from the lowest
 position that holds one. Pair-making follows each card, and then the effects of the pairs that were
 made. A card that somebody owes to this hand is dealt out in its turn.
 
-9.3 This happens after the pair-making and the effects in which the player went out. If it happened
-elsewhere, it follows at once. If a player goes out by a fault in their turn, pair-making for the
-passed card comes first.
+9.3 If the player went out in pair-making, this happens after the effects that follow it. If a
+player goes out in an effect, in the first look, in the shuffle step or in the call, it follows at
+once, before the next effect. If a player goes out in their turn, pair-making for the card on the
+pile, with its effects, comes first.
 
-9.4 One hand is dealt out after the other: whoever went out first comes first, and of those who went
-out in the same round or step, the lowest seat. If somebody goes out meanwhile, that hand waits.
+9.4 One hand is dealt out after the other. Of the hands that are due at the same point, whoever went
+out first comes first, and of those who went out in the same round or step, the lowest seat. If
+somebody goes out meanwhile, that hand waits.
 
 9.5 Until it is dealt out, a hand can only be used for pairs. No seven, jack or queen reaches it.
 
@@ -199,8 +211,8 @@ out in the same round or step, the lowest seat. If somebody goes out meanwhile, 
 10.1 The game remembers for each player every card that they saw and where it is now, and sends it
 with each request. It works nothing out.
 
-- When a card moves in the open, everybody who knew it still knows it in its new place, and since
-  when.
+- When a card moves in the open, everybody who knew it still knows it in its new place, since when,
+  and how.
 - When a card is seen again, the time is new.
 - When a hand is shuffled, everybody forgets the places. Each player keeps an entry in the **hand
   history** instead: the cards that they knew in it, perhaps none, and how many cards it had.
@@ -209,29 +221,32 @@ with each request. It works nothing out.
 
 10.2 The histories and the **log** of events have a limited length (settings).
 
-10.3 Times are counted in public events. Private events have the number of the last public one, so
-that no gap in the numbers gives them away.
+10.3 Times are counted in public events. The first one has the number 1. Private events have the
+number of the last public one, so that no gap in the numbers gives them away.
 
 ## 11. The end
 
-11.1 **Empty hand.** If a player has no cards after a round, penalty cards included, pair-making for
-this card goes on to its end. Then play ends, without effects. This is no victory by itself.
+11.1 **Empty hand.** If a player who is still in has no cards after a round, penalty cards included,
+pair-making for this card goes on to its end. Then play ends, without effects. This is no victory by
+itself.
 
 11.2 **After a call**, see 7.2.
 
 11.3 **Turn cap.** When the players have had a number of turns together (a setting, times the number
-of players), nobody may call any more, and the dealer's next turn is the last. If the dealer is out,
-play ends when the turn would pass that seat.
+of players at the start; passes count), nobody may call any more, and the dealer's next turn is the
+last. If the dealer is out, play ends when the turn would pass that seat.
 
 11.4 **No cards.** If the deck is empty when a card is drawn, all of the pile except its top card is
 shuffled and becomes the deck. If there is only that card, the round is finished without the missing
-cards, and play ends, without another round or effect.
+cards, and play ends, without another round or effect. This holds also after an empty hand (11.1).
 
 11.5 **One player left.** Play ends when at most one player is still in, and all other hands are
 dealt out.
 
 11.6 If hands still have to be dealt out when play ends, that is finished first, with pair-making
 after each card. The pairs count, but have no effects.
+
+11.7 If there are several reasons to end, the first one counts.
 
 ## 12. Score
 
@@ -240,31 +255,38 @@ after each card. The pairs count, but have no effects.
 12.2 Equal scores share a rank, and the next rank is skipped: 2, 2 and 5 give 1, 1 and 3.
 
 12.3 Players who are out share the last rank: one more than the number of players who are still in.
-Their score is the value of their hand when they went out.
+Their score is the value of their hand when they went out. For too many faults in a row, or a
+forfeit, that is when the answer was due: in `pair` the hand at the start of the round, and in
+`give` the hand after the paired cards have left.
 
-12.4 If a match is stopped early, the hands count as they lie. A card that was drawn and not yet
-played does not count.
+12.4 If a match is stopped early, for example because its replay is full, the hands count as they
+lie. A card that was drawn and not yet played does not count.
 
 ## 13. Settings
 
-A match has 2 to 6 players. Settings that break the game are refused. The organiser is warned, in
-the debug messages, about settings outside the last column.
+This page describes one game, which the library runs as one match. A competition plays as many games
+as there are players, so that everybody deals once. Each game has its own result, and the bots start
+afresh.
+
+A game has 2 to 6 players, and usually 4. Settings that break the game are refused. The upper limits
+are technical. The organiser is warned, in the debug messages, about settings outside the last
+column.
 
 | Setting | Default | Refused | Usual |
 |---|---|---|---|
 | `decks` | 1 | Less than 1, more than 4 | |
 | `dealt`: cards for each player | 6 | Less than 1, or no card left in the deck | |
-| `hand_size`: positions in a hand | 4 × `dealt` | Less than `dealt`, more than 200 | 2 × `dealt` to 27 × `decks` |
+| `hand_size`: positions in a hand | 4 × `dealt`, but at most 200 | Less than `dealt`, more than 200 | 2 × `dealt` to 27 × `decks` |
 | `dealer`: a seat | 0 | No such seat | |
 | `turn_cap`: turns for each player | 150, and 75 more for each further deck | Less than 1 | More than `turns_before_call` |
-| `turns_before_call` (7.1) | 5 × `decks` | Less than 0 | |
+| `turns_before_call`: turns that each player has had, the current one included (7.1) | 5 × `decks` | Less than 0 | |
 | `pair_rounds` (4.2) | 10 | Less than 1 | |
-| `queue`: the most entries (4.3) | 8 × `decks` | Less than 1 | |
+| `queue`: the most entries (4.3) | 8 × `decks` | Less than 1, more than 1000 | |
 | `fault_limit`: faults in a row (8.5) | 12 × `decks` | Less than 1 | |
 | `faults_per_card` (8.3) | 3 | Less than 1 | |
-| `hand_history`: entries for each hand | 10 | Less than 0 | |
-| `pile_history`: entries | 5 | Less than 0 | |
-| `log`: public events | 200 × `decks` | Less than 1 | |
+| `hand_history`: entries for each hand | 10 | Less than 0, more than 20 | |
+| `pile_history`: entries | 5 | Less than 0, more than 20 | |
+| `log`: public events | 200 × `decks` | Less than 1, more than 800 | |
 
 ## 14. Requests
 
@@ -275,24 +297,24 @@ A **place** is `{"seat": 1, "pos": 3}`.
 | `first_look` | All | `look` with `pos` |
 | `turn` | The active player | `place`, or `swap` with `pos` |
 | `pair` | All | `pair` with `queue`, a list of `seat` and `pos` |
-| `give` | All who owe a card | `give` with `positions`, exactly as many as are owed or, if there are fewer, all. The first goes to the first place owed |
+| `give` | All who owe a card and have one | `give` with `positions`, exactly as many as are owed, or all if there are fewer. The first goes to the first place owed |
 | `six`, `seven` | One player | `look` with `at`, a place |
 | `jack` | One player | `skip`, or `swap` with the own `pos` and a place `at` |
 | `queen` | One player | `skip`, or `look` with `at` |
 | `queen_second` | The same | `look` with `at`: another player's card if the first was the player's own, and the other way round |
 | `queen_swap` | The same | `skip` or `swap` |
 | `shuffle` | All but the caller | `keep` or `shuffle` |
-| `call` | The active player | `end_turn` or `call` |
+| `call` | The active player, if a call is allowed (7.1) | `end_turn` or `call` |
 
-A queue may be up to four times as long as the setting `queue`, and may name empty positions. A seat
-or position that does not exist is a fault.
+A queue may have up to 1000 entries, whatever the setting `queue` is, and may name empty positions.
+A seat or position that does not exist is a fault.
 
 Each request comes with this observation:
 
 | Field | What it holds |
 |---|---|
 | `me` | The player's own seat |
-| `clock` | The number of the last public event |
+| `clock` | The number of the last public event, or 0 |
 | `active`, `dealer`, `caller` | Seats. `caller` is `null` until somebody calls |
 | `turns` | How many turns there were, this one included |
 | `deck` | The number of cards in the deck |
@@ -302,13 +324,13 @@ Each request comes with this observation:
 | `known` | The cards that the player knows: `seat`, `pos`, `card`, `since` and `how` |
 | `hand_history` | `seat`, `cards`, `size` and `at`, the oldest first |
 | `pile_history` | Lists of cards, the oldest first |
-| `log` | The last public events, and the player's private ones between them |
+| `log` | The last public events. After each of them, the private ones that this player got with it |
 | `now` | What the request is about. See below |
 
 `cards` and the lists in `pile_history` are sorted as text. `how` is `looked`, `drawn` or `tried`.
-`now` holds `drawn` in `turn`; `round` and `priority` in `pair`; `owed`, the places, in `give`; and
-`looked`, a list of places with their `card`, in `queen_second` and `queen_swap`. Otherwise it is
-empty.
+`now` holds `drawn` in `turn`; in `pair`, `round`, which starts at 1 for each card, and `priority`,
+the seats that are still in, in priority order; `owed`, the places, in `give`; and `looked`, a list
+of entries with `seat`, `pos` and `card`, in `queen_second` and `queen_swap`. Otherwise it is empty.
 
 ## 15. Events, and what they teach
 
@@ -325,23 +347,24 @@ Every event has `at`, its time (10.3), and its `kind`. "Knows" is an entry in `k
 | `placed` | `seat`, `card`, `why`, `place` | The card is on the pile. If it came from a hand, nobody knows a card at `place` any more |
 | `tried`, wrong | `seat`, `place`, `card`, `right`: `false` | Everybody knows the card, `tried`, since now |
 | `tried`, right | The same, `right`: `true` | A `placed` follows |
-| `useless`, private | `entry`, `why`: `empty`, `repeat` or `full` | |
-| `contest_lost`, private | `entry` | |
+| `useless`, private | `empty`, `repeat`, `full`: how many entries were taken out for each reason. One event for a queue, and none if all entries are good | |
+| `contest_lost`, private | `entries`: the places that this player lost, in the order of the queue. One event for a queue | |
 | `given` | `seat`, `pos`, `place` | Whoever knew the card knows it in its new place |
 | `penalty` | `seat`, `pos`, `why`: `wrong_try`, `pass` or `fault` | Nobody knows this card |
 | `swapped` | `seat`, `pos`, `place`, `why`: `jack` or `queen` | Whoever knew one of the two cards knows it in its new place |
 | `no_effect` | `seat`, `why`: `six`, `seven`, `jack` or `queen` | What was seen before stays known |
 | `shuffled` | `seat` | Everybody forgets this hand, and gets an entry in the hand history |
 | `called` | `seat` | |
-| `out` | `seat`, `why`: `hand_full` or `faults` | Nothing changes: the hand can still be paired |
+| `out` | `seat`, `why`: `hand_full`, `faults` or `forfeit` | Nothing changes: the hand can still be paired |
 | `ended` | `why`, and `hands` with all cards | |
 
-- `placed` has as `why`: `play`, `swap`, `pass`, `pair` or `dealt_out`. `place` is `null` for a card
-  that was drawn.
+- `placed` has as `why`: `play`, `swap`, `pass`, `pair` or `dealt_out`. `seat` is who placed the
+  card, or whose hand is dealt out. `place` is `null` for a card that was drawn.
 - In a swap of 3.2, `placed` tells everybody about the old card. The active player then knows the
   new card at this place, `drawn`, since the event `drew`. The others know nothing there.
 - `no_effect` does not say whether the player declined, failed, or found no card. An effect that is
   lost because the player is out or play has ended has no event.
+- `hands` in `ended` has a list for each seat, with the card at each position or `null`.
 - `ended` has as `why`: `empty_hand`, `called`, `turn_cap`, `no_cards` or `last_player`. A match
   that is stopped early has the reason `unfinished`.
 - After a recycling, the top card is in the pile history and in the pile. Whoever counts cards must
