@@ -156,7 +156,7 @@ def test_lost_entries_tell_nothing_about_the_winner(winner: tuple[tuple[int, int
 # The order of a round.
 
 
-def test_first_entries_come_before_second_ones():
+def test_first_entries_come_before_second_ones_and_effects_follow_the_order():
     scene = Scene("3h - -", "6s 4h 9h", "6d Kc -", "6c 2s -", deck="6h 9c 9d")
 
     scene.go("pair", {1: pairs((1, 0), (2, 0)), 2: pairs((3, 0))})
@@ -167,6 +167,8 @@ def test_first_entries_come_before_second_ones():
     )
 
     assert [scene.hand(seat) for seat in range(4)] == ["3h - -", "- 4h -", "9h - -", "Kc 2s -"]
+    scene.end_turn()
+    assert [event["seat"] for event in scene.heard("looked")[4:]] == [0, 1, 2, 1]
 
 
 def test_hands_do_not_change_during_a_round():
