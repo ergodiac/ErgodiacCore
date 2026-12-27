@@ -11,7 +11,7 @@ The rules: https://github.com/ergodiac/ErgodiacCore/blob/main/specs/games/kaboom
 A guide to your first bot: https://github.com/ergodiac/ErgodiacCore/blob/main/docs/kaboom-bot.md
 """
 
-from typing import TYPE_CHECKING, ClassVar, override
+from typing import TYPE_CHECKING, ClassVar, cast, override
 
 from ergodiac.core.boundary import ConfigError
 from ergodiac.core.env import (
@@ -22,10 +22,13 @@ from ergodiac.core.env import (
     Turn,
     allow,
     hidden,
+    integer,
+    list_of,
     one_of,
+    some_of,
 )
 from ergodiac.games.kaboom.cards import value
-from ergodiac.games.kaboom.config import KaboomConfig
+from ergodiac.games.kaboom.config import LONGEST_QUEUE, KaboomConfig
 from ergodiac.games.kaboom.match import Match, Part, ref
 from ergodiac.games.kaboom.rules import play
 from ergodiac.games.kaboom.table import Place
@@ -104,10 +107,26 @@ class Kaboom(Environment[KaboomConfig]):
         rules: dict[str, Callable[[], list[LegalAction]]] = {
             "first_look": lambda: [allow("look", pos=one_of(held))],
             "turn": lambda: [allow("place"), allow("swap", pos=one_of(held))],
+            "pair": self._pair_rule,
+            "give": lambda: [self._give_rule(seat, held)],
             "shuffle": lambda: [allow("keep"), allow("shuffle")],
             "call": lambda: [allow("end_turn"), allow("call")],
         }
         return rules[phase]()
+
+    def _pair_rule(self) -> list[LegalAction]:
+        config = self.config
+        queue = list_of(
+            at_most=LONGEST_QUEUE,
+            seat=integer(0, self.players - 1),
+            pos=integer(0, config.hand_size - 1),
+        )
+        return [allow("pair", queue=queue)]
+
+    def _give_rule(self, seat: int, held: list[int]) -> LegalAction:
+        owed = cast("list[object]", self.match.now[seat]["owed"])
+        count = min(len(owed), len(held))
+        return allow("give", positions=some_of(held, at_least=count, at_most=count))
 
     @override
     def outcome(self) -> Outcome:
