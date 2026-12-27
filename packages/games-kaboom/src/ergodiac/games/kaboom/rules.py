@@ -2,7 +2,8 @@
 
 from typing import cast
 
-from ergodiac.games.kaboom.match import Match, Part
+from ergodiac.games.kaboom.match import Match, Part, Placed
+from ergodiac.games.kaboom.pairs import make_pairs
 
 __all__ = ["play"]
 
@@ -57,17 +58,21 @@ def _one_turn(match: Match) -> Part:
     turn = yield from match.ask({me: "turn"}, {me: {"drawn": card}})
     match.drawn = None
     action = turn.actions.get(me)
+    placed: list[Placed] = []
     if action is None:
         match.place(me, card, "pass")
         match.penalty(me, "pass")
     elif action["kind"] == "place":
         match.place(me, card, "play")
+        placed.append((me, card))
     else:
         place = (me, cast("int", action["pos"]))
         old = match.table.take(place)
         match.table.put(place, card)
         _ = match.table.learn([me], place, "drawn", since)
         match.place(me, old, "swap", place)
+        placed.append((me, old))
+    yield from make_pairs(match, placed)
     if match.ending is None and not isinstance(_next_turn(match), str):
         yield from _shuffle_step(match)
         yield from _call(match)

@@ -1,7 +1,7 @@
 """Sections 2, 3, 6, 7, 11 and 12 of the rules: turns, the call, the end and the score."""
 
 import pytest
-from scene import FAULT, Scene
+from scene import FAULT, Scene, pairs
 
 from ergodiac.core.boundary import ConfigError
 from ergodiac.core.local import new_game
@@ -130,6 +130,7 @@ def test_everybody_else_has_one_more_turn_after_a_call():
     assert scene.game.to_act() == {2: "turn"}
     # After the last turn there is no shuffle step.
     scene.go("turn", {})
+    scene.go("pair", {})
 
     assert scene.game.is_over()
     assert scene.heard("ended")[0]["why"] == "called"
@@ -146,6 +147,44 @@ def test_a_pass_counts_as_a_turn():
 
 
 # The end.
+
+
+def test_play_ends_when_somebody_has_no_cards_and_the_lowest_score_wins():
+    scene = Scene("6d -", "Jo -", "10d -", "7s -", deck="6s 9c")
+
+    scene.go("pair", {0: pairs((0, 0))})
+    # This pair-making goes on to its end, and then there are no effects.
+    scene.go("pair", {})
+
+    assert scene.game.is_over()
+    outcome = scene.game.outcome()
+    assert outcome.scores == (0, -1, 10, 7)
+    assert outcome.ranks == (2, 1, 4, 3)
+    assert outcome.reason == "empty_hand"
+    assert scene.heard("ended") == [
+        {"why": "empty_hand", "hands": [[None, None], ["Jo", None], ["10d", None], ["7s", None]]}
+    ]
+
+
+def test_a_penalty_card_keeps_a_hand_from_being_empty():
+    scene = Scene("2d -", "8h -", "5s Qd", deck="8s 4c 9c")
+
+    scene.go("pair", {1: pairs((2, 0), (1, 0))})
+    scene.go("pair", {})
+
+    assert scene.hand(1) == "4c -"
+    assert not scene.game.is_over()
+
+
+def test_a_penalty_after_the_hand_was_empty_does_not_stop_the_end():
+    scene = Scene("8d -", "5s 3s", deck="8s 4c 9c 9d", faults_per_card=1)
+
+    scene.go("pair", {0: pairs((0, 0))})
+    scene.go("pair", {0: FAULT})
+
+    assert scene.hand(0) == "4c -"
+    assert scene.game.is_over()
+    assert scene.game.outcome().reason == "empty_hand"
 
 
 @pytest.mark.parametrize(("cap", "turns"), [(1, 6), (2, 9)])
@@ -209,6 +248,39 @@ def test_play_ends_when_no_card_can_be_drawn():
     assert scene.game.is_over()
     assert scene.game.outcome().reason == "no_cards"
     assert scene.game.outcome().scores == (1, 2)
+
+
+def test_play_ends_after_a_round_whose_penalties_cannot_be_dealt():
+    scene = Scene("2d - -", "5h Kc -", "Qd - -", deck="6s")
+
+    scene.go("pair", {1: pairs((1, 0))})
+
+    assert scene.game.is_over()
+    assert scene.game.outcome().reason == "no_cards"
+    assert scene.hand(1) == "5h Kc -"
+
+
+def test_a_full_hand_puts_a_player_out_also_without_a_card_to_deal():
+    # Seat 1 has room, but there is no card. Seat 2 has none, and would be out with any card.
+    scene = Scene("2d -", "5h -", "Qd Kc", deck="6s")
+
+    scene.go("pair", {1: pairs((1, 0)), 2: pairs((2, 0))})
+
+    assert scene.heard("out") == [{"seat": 2, "why": "hand_full"}]
+    assert scene.match.ending == "no_cards"
+
+
+def test_the_first_reason_to_end_counts():
+    # The hand of seat 0 is empty after the first round. In the second, seat 1 gets the last card of
+    # the deck, seat 0 the only one that the pile gives back, and none is left for seat 2.
+    scene = Scene("6d - -", "5h Kc -", "Qd - -", deck="6s 9c", faults_per_card=1)
+
+    scene.go("pair", {0: pairs((0, 0))})
+    scene.go("pair", {1: pairs((1, 0)), 0: FAULT, 2: FAULT})
+
+    assert [scene.hand(seat) for seat in range(3)] == ["6s - -", "5h Kc 9c", "Qd - -"]
+    assert scene.game.is_over()
+    assert scene.game.outcome().reason == "empty_hand"
 
 
 # The score.
