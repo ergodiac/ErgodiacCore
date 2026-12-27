@@ -1,7 +1,7 @@
 """Sections 2, 3, 6, 7, 11 and 12 of the rules: turns, the call, the end and the score."""
 
 import pytest
-from scene import FAULT, Scene, pairs
+from scene import FAULT, Scene, look, pairs
 
 from ergodiac.core.boundary import ConfigError
 from ergodiac.core.local import new_game
@@ -135,6 +135,18 @@ def test_everybody_else_has_one_more_turn_after_a_call():
     assert scene.game.is_over()
     assert scene.heard("ended")[0]["why"] == "called"
     assert seats(scene) == [0, 1, 2]
+
+
+def test_the_hand_of_the_caller_is_not_protected():
+    scene = Scene("As Js", "2s 5h", deck="9c Jd 9h", turns_before_call=0)
+
+    scene.go("call", {0: CALL})
+    scene.go("pair", {0: pairs((0, 1))})
+    scene.go("jack", {1: {"kind": "swap", "pos": 0, "at": {"seat": 0, "pos": 0}}})
+    scene.go("jack", {})
+
+    assert scene.game.is_over()
+    assert scene.hand(0).split()[0] == "2s"
 
 
 def test_a_pass_counts_as_a_turn():
@@ -302,6 +314,18 @@ def test_a_match_that_is_stopped_early_counts_the_hands_as_they_lie():
 
 
 # The log.
+
+
+def test_the_log_holds_the_last_public_events_and_the_private_ones_between_them():
+    scene = Scene("2h 6c", "Kd -", deck="6d 9c", log=3)
+
+    scene.go("six", {0: look(0, 1)})
+
+    mine, theirs = scene.sees(0)["log"], scene.sees(1)["log"]
+    assert [event["kind"] for event in theirs] == ["drew", "placed", "looked"]
+    assert [event["kind"] for event in mine] == ["drew", "drawn", "placed", "looked", "seen"]
+    assert [event["at"] for event in mine] == [4, 4, 5, 6, 6]
+    assert scene.sees(1)["clock"] == 6
 
 
 def test_a_private_event_leaves_the_log_with_its_public_one():

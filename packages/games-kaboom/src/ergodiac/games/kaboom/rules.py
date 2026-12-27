@@ -2,6 +2,8 @@
 
 from typing import cast
 
+from ergodiac.games.kaboom.cards import EFFECTS, rank
+from ergodiac.games.kaboom.effects import use_effect
 from ergodiac.games.kaboom.match import Match, Part, Placed
 from ergodiac.games.kaboom.pairs import make_pairs
 
@@ -72,10 +74,24 @@ def _one_turn(match: Match) -> Part:
         _ = match.table.learn([me], place, "drawn", since)
         match.place(me, old, "swap", place)
         placed.append((me, old))
-    yield from make_pairs(match, placed)
+    yield from _settle(match, placed)
     if match.ending is None and not isinstance(_next_turn(match), str):
         yield from _shuffle_step(match)
         yield from _call(match)
+
+
+def _settle(match: Match, placed: list[Placed]) -> Part:
+    """Make pairs for the card on the pile, and then use the effects.
+
+    Args:
+        match: The match.
+        placed: The card that was placed, with who may use its effect, or nothing.
+    """
+    yield from make_pairs(match, placed)
+    for seat, card in placed:
+        effect = EFFECTS.get(rank(card))
+        if match.ending is None and seat not in match.out and effect is not None:
+            yield from use_effect(match, seat, effect)
 
 
 def _shuffle_step(match: Match) -> Part:

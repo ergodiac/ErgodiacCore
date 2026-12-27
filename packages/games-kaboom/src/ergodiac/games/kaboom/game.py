@@ -29,6 +29,7 @@ from ergodiac.core.env import (
 )
 from ergodiac.games.kaboom.cards import value
 from ergodiac.games.kaboom.config import LONGEST_QUEUE, KaboomConfig
+from ergodiac.games.kaboom.effects import targets
 from ergodiac.games.kaboom.match import Match, Part, ref
 from ergodiac.games.kaboom.rules import play
 from ergodiac.games.kaboom.table import Place
@@ -102,13 +103,26 @@ class Kaboom(Environment[KaboomConfig]):
     @override
     def legal(self, seat: int) -> list[LegalAction]:
         phase = self.asked[seat]
-        held = self.match.table.held(seat)
+        own, others = targets(self.match, seat)
+        held = [pos for _, pos in own]
+
+        def at(places: list[Place]) -> LegalAction:
+            return allow("look", at=one_of([ref(place) for place in places]))
 
         rules: dict[str, Callable[[], list[LegalAction]]] = {
             "first_look": lambda: [allow("look", pos=one_of(held))],
             "turn": lambda: [allow("place"), allow("swap", pos=one_of(held))],
             "pair": self._pair_rule,
             "give": lambda: [self._give_rule(seat, held)],
+            "six": lambda: [at(own)],
+            "seven": lambda: [at(others)],
+            "jack": lambda: [
+                allow("skip"),
+                allow("swap", pos=one_of(held), at=one_of([ref(place) for place in others])),
+            ],
+            "queen": lambda: [allow("skip"), at(own + others)],
+            "queen_second": lambda: [at(others if self._first_was_own(seat) else own)],
+            "queen_swap": lambda: [allow("skip"), allow("swap")],
             "shuffle": lambda: [allow("keep"), allow("shuffle")],
             "call": lambda: [allow("end_turn"), allow("call")],
         }
@@ -127,6 +141,10 @@ class Kaboom(Environment[KaboomConfig]):
         owed = cast("list[object]", self.match.now[seat]["owed"])
         count = min(len(owed), len(held))
         return allow("give", positions=some_of(held, at_least=count, at_most=count))
+
+    def _first_was_own(self, seat: int) -> bool:
+        looked = cast("list[dict[str, object]]", self.match.now[seat]["looked"])
+        return looked[0]["seat"] == seat
 
     @override
     def outcome(self) -> Outcome:
