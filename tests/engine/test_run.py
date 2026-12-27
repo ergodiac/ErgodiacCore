@@ -113,6 +113,18 @@ def test_an_old_replay_is_never_replaced(folder, tmp_path):
     assert path.read_text() == "old"
 
 
+def test_the_files_of_an_earlier_match_are_never_replaced(folder, tmp_path):
+    kept = tmp_path / "kept"
+    with pytest.raises(FileNotFoundError):
+        run_match(request(folder, 2), connect(TakeStones), tmp_path / "m", author_files=kept)
+    kept.mkdir()
+    (kept / "bot1.log").write_text("old")
+    with pytest.raises(FileExistsError, match=r"bot1\.log"):
+        run_match(request(folder, 2), connect(TakeStones), tmp_path / "m", author_files=kept)
+    assert [file.name for file in kept.iterdir()] == ["bot1.log"]
+    assert not (tmp_path / "m").exists()
+
+
 def test_a_wrong_request_leaves_nothing(folder, tmp_path):
     with pytest.raises(ValueError, match="for 2 to 2 players"):
         run_match(request(folder, 1), connect(TakeStones), tmp_path / "m")

@@ -240,6 +240,10 @@ class Player:
                 self.end()
                 return Answer("crash", code="crash", reason="the bot sent error", wall_ns=wall)
             if message.id == self.asked:
+                if (broken := self._bot.judge_unread(fact.at)) is not None:
+                    self.end()
+                    status = self._failure(broken)
+                    return Answer(status, code=status, reason=broken.detail, wall_ns=wall)
                 return self._answer(request, message, wall)
             self._answered = max(self._answered, message.id)  # A late answer, which is dropped.
         return None

@@ -4,8 +4,7 @@ import subprocess
 import threading
 import time
 from collections import deque
-from collections.abc import Sequence
-from contextlib import nullcontext
+from collections.abc import Iterable, Sequence
 from dataclasses import asdict, replace
 from os import read
 from pathlib import Path
@@ -53,6 +52,10 @@ _SECOND = 1_000_000_000
 # All times are from `perf_counter_ns`. On Windows, `monotonic_ns` may change only every 16 ms.
 # How long to wait for a program that closed its output, or for output that a lost child holds.
 _PATIENCE = 0.5
+
+
+class _KeepError(Exception):
+    """What a bot was sent cannot be kept."""
 
 
 @final
@@ -119,13 +122,15 @@ class _ProcessBot:
                 return None  # It ended in time, and the reason will be known in a moment.
             if time.perf_counter_ns() < deadline:
                 return None
-            unread = self._unread > MAX_UNREAD
-            if unread:
-                self._finish("limit_exceeded", deadline, "it did not read what it was sent")
-        if unread:
-            self.end()
-            return self._final
-        return Fact("timeout", deadline)
+        return self.judge_unread(deadline) or Fact("timeout", deadline)
+
+    def judge_unread(self, at: int) -> Fact | None:
+        with self._changes.condition:
+            if self._unread <= MAX_UNREAD:
+                return None
+            self._finish("limit_exceeded", at, "it did not read what it was sent")
+        self.end()
+        return self._final
 
     def pause(self) -> None:
         if self._launched is not None and not self._gone.is_set():
@@ -256,10 +261,8 @@ class _ProcessBot:
 
     def _write(self, pipe: IO[bytes]) -> None:
         try:
-            with pipe, nullcontext() if self._copy is None else self._copy.open("xb") as copy:
-                while (data := self._to_write.get()) is not None:
-                    if copy is not None:
-                        _ = copy.write(data)
+            with pipe:
+                for data in self._outgoing():
                     left = memoryview(data)
                     while left:
                         left = left[pipe.write(left) :]
@@ -267,6 +270,26 @@ class _ProcessBot:
                         self._unread -= len(data)
         except OSError:
             pass  # The bot has ended, which the reader notices.
+        except _KeepError as error:
+            with self._changes.condition:
+                self._finish("supervisor_failed", time.perf_counter_ns(), str(error))
+            self.end()
+
+    def _outgoing(self) -> Iterable[bytes]:
+        """Take what the bot is sent, and keep a copy if somebody asked for it."""
+        if self._copy is None:
+            yield from iter(self._to_write.get, None)
+            return
+        try:
+            with self._copy.open("xb", buffering=0) as copy:
+                for data in iter(self._to_write.get, None):
+                    left = memoryview(data)
+                    while left:
+                        left = left[copy.write(left) :]
+                    yield data
+        except OSError as error:
+            message = f"what a bot was sent cannot be kept in {self._copy.name}: {error.strerror}"
+            raise _KeepError(message) from None
 
     def _keep_log(self, pipe: IO[bytes]) -> None:
         with pipe:

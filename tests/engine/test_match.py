@@ -10,7 +10,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from kuhn_poker import KuhnPoker
 from power_market import PowerMarket
-from scripted import MS, Scripted, act, good
+from scripted import MS, Scripted, ScriptedBot, act, good
 from sealed_bid import SealedBid
 from take_stones import TakeStones
 
@@ -41,7 +41,7 @@ from ergodiac.engine.match import (
     play_match,
 )
 from ergodiac.engine.match.player import Player
-from ergodiac.engine.supervisor import Protections
+from ergodiac.engine.supervisor import Fact, Protections
 
 SEED = MasterSeed("5a" * 32)
 CLOCK = Clock(handshake_ms=1000, per_move_ms=100, bank_ms=0)
@@ -598,6 +598,16 @@ def test_events_that_do_not_fit_in_one_line_are_split():
         player.tell((EventItem(kind="big", payload={"text": "x" * (1 << 20)}),))
 
 
+def test_a_bot_that_answers_without_reading_is_out(monkeypatch):
+    def judge(self, at):
+        return Fact("limit_exceeded", at, detail="unread") if len(self.got) > 4 else None
+
+    monkeypatch.setattr(ScriptedBot, "judge_unread", judge)
+    played = play(Turns, good)
+    assert played.statuses()[-1] == "forfeit:limit_exceeded"
+    assert "ok" in played.statuses()
+
+
 # The end of a match, and void matches.
 
 
@@ -653,6 +663,54 @@ def test_an_action_that_breaks_refuse_is_invalid_and_the_match_goes_on():
     [note] = played.result.notes
     assert "could not judge an action (step 1, player 0)" in note
     assert "ZeroDivisionError" not in played.notices()[0]["reason"]
+
+
+class Judge(Free):
+    """A game that decides itself what a failure costs, and that a strange bid can break."""
+
+    properties = Turns.properties.model_copy(update={"handles_faults": True, "max_steps": 450})
+
+    def refuse(self, seat, action):
+        float(action["bid"])
+
+
+def bids_nonsense(message):
+    if message["type"] == "act":
+        yield 1, act(message, action={"kind": "free", "bid": "," * 600})
+    else:
+        yield from good(message)
+
+
+def test_a_bot_cannot_make_the_result_too_large_to_write():
+    played = play(Judge, bids_nonsense)
+    assert played.result.status == "completed"
+    assert played.statuses() == ["invalid"] * 450
+    notes = played.result.notes
+    assert (len(notes), notes[-1]) == (51, "the game could not judge 400 more actions")
+    assert max(map(len, notes)) == 300
+
+
+def test_a_result_that_cannot_be_written_still_ends_the_replay(monkeypatch):
+    monkeypatch.setattr("ergodiac.engine.match.loop._MAX_UNJUDGED", 1000)
+    monkeypatch.setattr("ergodiac.engine.match.loop._MAX_NOTE", 1000)
+    played = play(Judge, bids_nonsense)
+    assert (played.result.status, played.result.outcome) == ("void", None)
+    assert [(fault.seat, fault.code) for fault in played.result.faults] == [(None, "host_fault")]
+    assert played.result.notes == (
+        "the result cannot be written: a line has more than 200000 values",
+    )
+    assert len(played.replay.steps) == 451
+
+
+def test_what_is_in_a_step_is_not_repeated_after_a_failure():
+    class Unfinished(Turns):
+        def outcome(self):
+            raise ZeroDivisionError
+
+    played = play(Unfinished, good, good, about={"max_steps": 3})
+    assert (played.result.status, played.result.last_actions) == ("void", ())
+    [note] = played.result.notes
+    assert note.startswith("the game failed")
 
 
 def test_a_game_that_is_too_slow_voids_the_match():
@@ -757,6 +815,19 @@ def test_a_changed_game_is_noticed():
             return [allow("stay")]
 
     assert "requests" in (play_again(played.replay, connect(Breaks)) or "")
+
+
+@pytest.mark.parametrize(("before", "after"), [(True, 1), (1, 1.0)])
+def test_a_change_to_an_equal_value_is_noticed(before, after):
+    class Shows(Turns):
+        shown: Any = before
+
+        def state(self):
+            return {**super().state(), "shown": self.shown}
+
+    played = play(Shows, good)
+    Shows.shown = after
+    assert play_again(played.replay, connect(Shows)) == "step 0 has another state"
 
 
 def test_only_the_right_replay_can_be_played_again():

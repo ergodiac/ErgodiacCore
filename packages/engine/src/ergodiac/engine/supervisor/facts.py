@@ -73,6 +73,19 @@ class Bot(Protocol):
         """
         ...
 
+    def judge_unread(self, at: int) -> Fact | None:
+        """Judge what still waits for the bot, because its answer has ended its time.
+
+        `poll` does the same at the deadline.
+
+        Args:
+            at: When the answer came.
+
+        Returns:
+            None, or a final `limit_exceeded`. A bot cannot have read a request if that much waits.
+        """
+        ...
+
     def pause(self) -> None:
         """Stop the bot until `resume`. It keeps everything, but gets no processor time."""
         ...

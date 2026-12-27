@@ -41,6 +41,10 @@ GRACE_MS = 1000
 
 _MS = 1_000_000
 _PATIENCE = 5 * _MS
+# How many actions that the game could not judge get a note, and how long a note may be. A bot can
+# cause them without end, and they must fit into the result.
+_MAX_UNJUDGED = 50
+_MAX_NOTE = 300
 # A game that waits, and so uses little processor time, may take this many times its limit.
 _WAITING = 10
 
@@ -120,6 +124,7 @@ class _Match:
         self._players: list[Player] = []
         self._faults: list[Fault] = []
         self._notes: list[str] = []
+        self._unjudged = 0
         self._notices: dict[int, EventItem] = {}
         self._stopped: str | None = None
         self._sent: tuple[ActionRecord, ...] = ()
@@ -140,14 +145,16 @@ class _Match:
             except GameError as error:
                 last = self._sent
                 self._faults.append(self._blameless("game_error"))
-                self._notes.append(f"the game failed: {error}")
+                self._note(f"the game failed: {error}")
                 if seats := [record.seat for record in last if record.status == "ok"]:
-                    self._notes.append(f"it had just been sent the action of: {_seats(seats)}")
+                    self._note(f"it had just been sent the action of: {_seats(seats)}")
             except (MachineError, ReplayError) as error:
                 self._faults.append(self._blameless("host_fault"))
-                self._notes.append(str(error))
+                self._note(str(error))
             finally:
                 self._say_goodbye(outcome)
+            if (more := self._unjudged - _MAX_UNJUDGED) > 0:
+                self._note(f"the game could not judge {more} more actions")
             result = Result(
                 status="void" if outcome is None else "completed",
                 outcome=outcome,
@@ -156,13 +163,29 @@ class _Match:
                 stopped=self._stopped,
                 last_actions=last,
             )
-            writer.finish(result, Seeds(master_seed=self._seed.hex))
+            result = self._finish(writer, result)
         return MatchReport(
             result,
             max(self._step, 0),
             tuple(player.name for player in self._players),
             tuple(player.take_log() for player in self._players),
         )
+
+    def _note(self, text: str) -> None:
+        self._notes.append(text if len(text) <= _MAX_NOTE else f"{text[: _MAX_NOTE - 3]}...")
+
+    def _finish(self, writer: ReplayWriter, result: Result) -> Result:
+        """Write the end of the replay, and return the result that it holds."""
+        seeds = Seeds(master_seed=self._seed.hex)
+        try:
+            writer.finish(result, seeds)
+        except ReplayError as error:
+            # Nothing of it was written. A match must have an end that somebody can look into.
+            self._faults.append(self._blameless("host_fault"))
+            note = f"the result cannot be written: {error}"
+            result = Result(status="void", outcome=None, faults=tuple(self._faults), notes=(note,))
+            writer.finish(result, seeds)
+        return result
 
     def _header(self) -> Header:
         settings, about, seed = self._settings, self._about, self._seed.game_seed()
@@ -232,7 +255,7 @@ class _Match:
         self._wait_for(deadlines, look)
         for _, (fault, note) in sorted(failed.items()):
             self._faults.append(fault)
-            self._notes.append(f"a bot did not start: {note}")
+            self._note(f"a bot did not start: {note}")
         return not failed
 
     def _wait_for(self, deadlines: dict[int, int], look: Callable[[int], bool]) -> None:
@@ -278,6 +301,7 @@ class _Match:
             numbers = {seat: self._players[seat].number() for seat in _asked(position)}
             writer.write(self._record(position, numbers))
             room.add(self._sent)
+            self._sent = ()  # If the game fails now, these are not what it was sent last.
             self._tell(position)
             if position.outcome is not None:
                 return position.outcome
@@ -412,7 +436,9 @@ class _Match:
             wrong, failure = None, str(error)
         if failure:
             where = f"step {self._step}, player {seat}"
-            self._notes.append(f"the game could not judge an action ({where}): {failure}")
+            self._unjudged += 1
+            if self._unjudged <= _MAX_UNJUDGED:
+                self._note(f"the game could not judge an action ({where}): {failure}")
             code, reason = "refused", "the game could not judge this action"
         elif wrong is not None:
             code, reason = wrong.code, wrong.reason
