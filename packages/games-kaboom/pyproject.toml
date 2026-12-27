@@ -25,6 +25,9 @@ dependencies = [
   "ergodiac-core==0.0.0",
 ]
 
+[project.entry-points."ergodiac.games"]
+kaboom = "ergodiac.games.kaboom:Kaboom"
+
 [project.urls]
 Changelog = "https://github.com/ergodiac/ErgodiacCore/blob/main/CHANGELOG.md"
 Issues = "https://github.com/ergodiac/ErgodiacCore/issues"
