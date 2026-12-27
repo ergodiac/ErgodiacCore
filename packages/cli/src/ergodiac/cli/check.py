@@ -7,7 +7,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from ergodiac.cli.find import find_game, printable
+from ergodiac.cli.find import find_game, find_player, printable, traceback_of
 from ergodiac.cli.problem import Problem
 
 if TYPE_CHECKING:
@@ -36,6 +36,11 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         help="a JSON file with a list of actions, for a game with rules made by `allow_any`",
     )
     _ = parser.add_argument(
+        "--player",
+        metavar="PLACE",
+        help="a function that makes sensible moves, such as mygame.py:sensible",
+    )
+    _ = parser.add_argument(
         "--matches",
         type=int,
         default=100,
@@ -56,7 +61,7 @@ def run(options: argparse.Namespace) -> int:
     """Run `ergodiac check`."""
     try:
         # Hypothesis is optional, and `ergodiac check --help` must work without it.
-        from ergodiac.engine.check import check_game  # noqa: PLC0415  # reason: an optional extra
+        from ergodiac.engine.check import PlayerError, check_game  # noqa: PLC0415  # reason: an optional extra
     except ImportError as error:
         if error.name != "hypothesis":
             raise
@@ -67,14 +72,21 @@ def run(options: argparse.Namespace) -> int:
     # What a game prints must not end up in the report.
     with redirect_stdout(sys.stderr):
         game = find_game(cast("str", options.game))
+        place = cast("str | None", options.player)
+        player = None if place is None else find_player(place)
         try:
             report = check_game(
                 game,
                 settings,
                 examples=examples,
+                player=player,
                 matches=cast("int", options.matches),
                 seed=cast("int", options.seed),
             )
+        except PlayerError as error:
+            cause = error.__cause__
+            shown = "" if cause is None else f"\n{traceback_of(cause).rstrip()}"
+            raise Problem(printable(f"{error}{shown}")) from error
         except ValueError as error:
             raise Problem(printable(str(error))) from error
     if cast("bool", options.json):

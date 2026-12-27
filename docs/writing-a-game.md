@@ -434,7 +434,34 @@ really tested, and what was not. A pass means that no match showed a fault, not 
   them, and many changed copies of them.
   The command reads such a list from a JSON file: `--examples actions.json`.
 - `matches=` plays more of them, and `seed=` plays others.
+- If random moves end a match early, give the checker a `player=`. See below.
 - If it never finishes, one of your methods probably has a loop that never ends.
+
+### A game in which random moves end the match early
+
+In some games a random player is out in the first turn. The checker then never sees the later phases,
+and a pass says nothing about them. Write a function that makes sensible moves, and give it as
+`player=`. It gets a `Request` from `ergodiac.core.boundary`, which holds what a bot would get: `seat`,
+`phase`, `observation`, `legal` and `default`. It returns a legal action:
+
+```python
+def sensible(request: Request) -> dict[str, object]:
+    stones = request.observation["stones"]
+    return {"kind": "take", "count": stones % 4 or 1}
+
+
+report = check_game(TakeStones, player=sensible)
+```
+
+```sh
+ergodiac check mygame.py:TakeStones --player mygame.py:sensible
+```
+
+Your function plays a quarter of the matches alone, and a quarter are random. In the others it starts,
+and from some step on, one move in eight or every move is random. So it must also find a legal action
+in a position that it would never reach itself. The same request must always get the same action: do
+not use random numbers or remember earlier requests. If the function fails or returns an illegal
+action, you get a `PlayerError`, which holds the request, and the game is not blamed.
 
 An organiser runs the same checker before an event. [`specs/games/README.md`](../specs/games/README.md)
 lists the checks.
