@@ -160,7 +160,9 @@ def _readable(log: bytes, bot: BotEntry) -> str:
     """Make a log fit to be shown. A single file ran in a folder that the user does not know."""
     text = split_reports(log.decode("utf-8", errors="replace").replace("\r\n", "\n"))
     short = f"{bot.name}{os.sep}" if bot.command[1:] == ("bot.py",) else ""
-    for folder in (bot.folder.absolute(), bot.folder.resolve()):
+    folders = {str(bot.folder.absolute()), str(bot.folder.resolve())}
+    # The longer one first: on macOS, /var/x is also a part of its real path, /private/var/x.
+    for folder in sorted(folders, key=len, reverse=True):
         path = f"{folder}{os.sep}"
         # Python's report at the time limit has only ASCII, with an escape for every other letter.
         for written in (path, path.encode("ascii", "backslashreplace").decode()):
