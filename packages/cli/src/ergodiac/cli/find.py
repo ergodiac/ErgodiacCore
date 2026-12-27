@@ -6,7 +6,7 @@ import traceback
 from importlib.metadata import EntryPoint, entry_points
 from pathlib import Path
 from types import ModuleType
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from ergodiac.cli.files import is_file
 from ergodiac.cli.problem import Problem
@@ -14,7 +14,10 @@ from ergodiac.core.env import Environment
 from ergodiac.core.env.game import GameClass
 from ergodiac.viewers.text import clean
 
-__all__ = ["GROUP", "find_game", "game_names", "printable"]
+if TYPE_CHECKING:
+    from ergodiac.engine.check import Player
+
+__all__ = ["GROUP", "find_game", "find_player", "game_names", "printable", "traceback_of"]
 
 GROUP = "ergodiac.games"
 """The group of entry points in which a package announces its games."""
@@ -88,7 +91,35 @@ def find_game(text: str) -> GameClass:
     return _class_in(module, point.attr, text)
 
 
+def find_player(text: str) -> "Player":
+    """Find a function that makes moves for the game checker.
+
+    Args:
+        text: A file or a module, and a function, such as `mygame.py:sensible`.
+
+    Returns:
+        The function.
+
+    Raises:
+        Problem: If there is no such function, or it cannot be loaded.
+    """
+    place, colon, name = text.rpartition(":")
+    if not colon or not place or not name:
+        message = f"--player needs a file and a function, such as mygame.py:sensible, not {text!r}"
+        raise Problem(message)
+    module = _module_of(Path(place)) if place.endswith(".py") else _import(place, place)
+    found = cast("object", getattr(module, name, None))
+    if not callable(found):
+        message = f"{place} has no function called {name!r}"
+        raise Problem(message)
+    return cast("Player", found)
+
+
 def _from_file(file: Path, name: str) -> GameClass:
+    return _class_in(_module_of(file), name, str(file))
+
+
+def _module_of(file: Path) -> ModuleType:
     if not is_file(file):
         message = f"there is no file {file}"
         raise Problem(message)
@@ -105,18 +136,18 @@ def _from_file(file: Path, name: str) -> GameClass:
     if found is None or not Path(found).samefile(file):
         message = f"Python has another module called {file.stem}. Rename {file}"
         raise Problem(message)
-    return _class_in(module, name, str(file))
+    return module
 
 
 def _import(module: str, shown: str) -> ModuleType:
     try:
         return importlib.import_module(module)
     except (Exception, SystemExit) as error:
-        message = f"{shown} cannot be loaded.\n{printable(_report(error).rstrip())}"
+        message = f"{shown} cannot be loaded.\n{printable(traceback_of(error).rstrip())}"
         raise Problem(message) from error
 
 
-def _report(error: BaseException) -> str:
+def traceback_of(error: BaseException) -> str:
     """Write an error and its causes, without the lines of this file and of Python's own import."""
     found = traceback.TracebackException.from_exception(error)
     left = [found]
