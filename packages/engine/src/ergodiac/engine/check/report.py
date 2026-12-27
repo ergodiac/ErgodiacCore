@@ -105,6 +105,8 @@ class Report:
         not_tested: The checks, or parts of them, that tested nothing, and why.
         slowest_ms: The longest step, in milliseconds. Two reports are equal even if it differs.
         largest_bytes: The size of the largest position.
+        phases: How often an action was chosen in each phase that was reached. It is empty unless
+            `player` or `seconds` was given.
     """
 
     game: str
@@ -115,6 +117,7 @@ class Report:
     not_tested: Mapping[str, str]
     slowest_ms: float = field(compare=False)
     largest_bytes: int
+    phases: Mapping[str, int] = field(default_factory=dict[str, int])
 
     @override
     def __str__(self) -> str:
@@ -145,6 +148,11 @@ class Report:
             "",
             f"The slowest step took {self.slowest_ms:.1f} ms.",
             f"The largest position was {self.largest_bytes} bytes.",
+        ]
+        if self.phases:
+            phases = ", ".join(f"{phase} {count}" for phase, count in self.phases.items())
+            lines.append(f"Phases reached, with the number of actions chosen: {phases}.")
+        lines += [
             "This says what was tested. A game may still have faults that no match here showed.",
         ]
         return "\n".join(lines)

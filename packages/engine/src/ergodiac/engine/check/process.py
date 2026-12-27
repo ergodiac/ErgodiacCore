@@ -26,6 +26,8 @@ __all__ = ["Again", "main"]
 # The order of a small set is often the same by chance, so try more than one.
 _HASH_SEEDS = ("1", "2", "3")
 _MOST_SECONDS = 60
+# A longer run has more matches to play again. The usual ratio is the same.
+_FOR_EACH_SECOND = 6
 
 
 class Match(BaseModel):
@@ -197,8 +199,11 @@ class Again:
                     process.stdin.close()
                 process.stdin = None
 
-    def difference(self) -> Steps | None:
+    def difference(self, seconds: float | None = None) -> Steps | None:
         """Wait for the processes.
+
+        Args:
+            seconds: How long each check may take, if the caller said so.
 
         Returns:
             The shortest match that went differently, or None. `missing` then says why, if a
@@ -209,10 +214,11 @@ class Again:
         """
         if not self._played or self.missing is not None:
             return None
+        most = max(_MOST_SECONDS, _FOR_EACH_SECOND * (seconds or 0))
         found: list[Steps] = []
         for process in self._processes:
             try:
-                out, _ = process.communicate(timeout=_MOST_SECONDS)
+                out, _ = process.communicate(timeout=most)
                 answer = _ANSWER.validate_json(out)
             except (subprocess.TimeoutExpired, ValueError, OSError):
                 self.missing = "the new process stopped, or took too long"

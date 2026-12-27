@@ -51,6 +51,12 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         "--seed", type=int, default=0, metavar="N", help="another number gives other matches"
     )
     _ = parser.add_argument(
+        "--seconds",
+        type=float,
+        metavar="N",
+        help="how long each check may take. The default is about 10. Raise --matches as well",
+    )
+    _ = parser.add_argument(
         "--json",
         action="store_true",
         help="print the report as JSON. This format is not stable yet, and may change",
@@ -82,6 +88,7 @@ def run(options: argparse.Namespace) -> int:
                 player=player,
                 matches=cast("int", options.matches),
                 seed=cast("int", options.seed),
+                seconds=cast("float | None", options.seconds),
             )
         except PlayerError as error:
             cause = error.__cause__
@@ -149,6 +156,8 @@ def _plain(report: "Report") -> "JsonObject":
         "not_tested": dict(report.not_tested),
         "slowest_ms": report.slowest_ms,
         "largest_bytes": report.largest_bytes,
+        # Like the line of the printed report, it is there only with --player or --seconds.
+        **({"phases": dict(report.phases)} if report.phases else {}),
     }
 
 

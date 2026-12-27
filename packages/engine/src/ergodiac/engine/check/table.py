@@ -129,6 +129,7 @@ class Subject:
         player: Makes sensible moves, if the caller gave one.
         most_steps: How much of a long match is played, except where the whole match matters.
         length: The steps of the longest match that the player played alone.
+        phases: How often an action was chosen in each phase.
     """
 
     game: GameClass
@@ -142,6 +143,7 @@ class Subject:
     player: Player | None = None
     most_steps: int = MOST_STEPS
     length: int = 1
+    phases: dict[str, int] = field(default_factory=dict)
 
     def table(self, chooser: Chooser) -> "Table":
         """Prepare a match with a random seed and number of players."""
@@ -481,6 +483,7 @@ def choose_action(table: Table, request: Request, chooser: Chooser) -> JsonObjec
         PlayerError: If the player fails, or its action is not legal.
     """
     subject = table.subject
+    subject.phases[request.phase] = subject.phases.get(request.phase, 0) + 1
     if subject.player is not None:
         if table.mixture is None:
             table.mixture = Mixture.choose(chooser, subject.length)
