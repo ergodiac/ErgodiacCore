@@ -252,6 +252,7 @@ score is that of step 20, 3 and 11. Nobody can explain it from the replay.
 - The seed is still written after the result, so that the organiser can look for the cause.
 - If the game failed, the `result` holds the replies that it was sent last, in `last_actions`. They are not
   in any step, and the failure cannot be repeated without them.
+- If the result cannot be written, the replay ends with a void `result` and a `host_fault`, which says why.
 - A note names every seat whose own action was among them. A bot may have found a mistake in the game
   that it can use to escape a loss, and only the organiser can judge that.
 - The loop plays one match and never starts it again. The caller decides that, with a new seed.

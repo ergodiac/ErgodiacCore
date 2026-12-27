@@ -223,6 +223,18 @@ def test_a_bot_that_does_not_read_holds_nobody_up():
         assert (found.kind, found.detail) == ("limit_exceeded", "it did not read what it was sent")
 
 
+def test_a_bot_that_answers_without_reading_is_stopped():
+    with running(odd("deaf")) as (supervisor, bot):
+        assert fact(supervisor, bot).line == b"ready"
+        assert bot.judge_unread(supervisor.now()) is None
+        for _ in range(9):
+            bot.send(b"x" * (1 << 20))
+        found = bot.judge_unread(supervisor.now())
+        assert found is not None
+        assert (found.kind, found.detail) == ("limit_exceeded", "it did not read what it was sent")
+        assert bot.wait_gone(supervisor.now() + SOON * MS)
+
+
 def test_a_long_log_is_cut():
     with running(odd("noise")) as (supervisor, bot):
         assert fact(supervisor, bot).line == b"done"
@@ -381,6 +393,15 @@ def test_the_lines_to_each_bot_can_be_kept(tmp_path):
         fact(supervisor, bot)
         supervisor.stop(SOON)
     assert (tmp_path / "bot0.jsonl").read_bytes() == b"one\ntwo\n"
+
+
+def test_a_copy_that_cannot_be_written_blames_nobody(tmp_path):
+    (tmp_path / "bot0.jsonl").write_text("old")
+    with running(odd("echo"), copies=tmp_path) as (supervisor, bot):
+        bot.send(b"one\n", asks=True)
+        found = fact(supervisor, bot)
+        assert (found.kind, "bot0.jsonl" in found.detail) == ("supervisor_failed", True)
+    assert (tmp_path / "bot0.jsonl").read_text() == "old"
 
 
 # Whole matches with real programs.

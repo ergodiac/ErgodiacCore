@@ -82,6 +82,9 @@ class ScriptedBot:
             return self.final
         return Fact("timeout", deadline) if self.world.time >= deadline else None
 
+    def judge_unread(self, at: int) -> Fact | None:
+        return None
+
     def pause(self) -> None:
         self.awake = False
         self.pauses.append((self.world.time, False))

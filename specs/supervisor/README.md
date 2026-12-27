@@ -79,7 +79,7 @@ request.
 | A line from a bot, with its `\n` | 65,536 bytes | `too_long` |
 | Lines from a bot in the whole match | 101 more than the requests that it was sent | `limit_exceeded` |
 | Bytes thrown away from lines that were too long, in the whole match | 1,048,576 | `limit_exceeded` |
-| Bytes that still wait for the bot when its time to answer is up | 8,388,608 | `limit_exceeded` |
+| Bytes that still wait for the bot when its answer comes, or at its deadline | 8,388,608 | `limit_exceeded` |
 | Standard error kept for each bot | 1,048,576 bytes | The rest is thrown away. The bot goes on |
 | Memory of the bot and its children | A setting | `limit_exceeded` where the system reports it. Otherwise the program usually fails, and the fact is `exited` |
 | Processes of the bot | A setting | The bot cannot start more |
@@ -96,7 +96,8 @@ one that did not start, because it says why.
 
 If the caller asks, the supervisor also keeps the lines that each bot was sent, one file for each bot.
 An author can then feed them to the bot again and look for a mistake. The lines hold the bot's seed, so
-only the organiser and that bot's author may see them.
+only the organiser and that bot's author may see them. If they cannot be kept, the fact is
+`supervisor_failed`.
 
 ## Starting a bot
 

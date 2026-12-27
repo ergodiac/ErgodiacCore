@@ -1,9 +1,11 @@
 """The call for organisers: play one match between the bots in some folders."""
 
 import logging
+import os
 import shutil
 import sys
 from contextlib import ExitStack
+from errno import EEXIST
 from functools import cache
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory, gettempdir
@@ -131,6 +133,14 @@ def _packages(folder: Path, *others: Path) -> Packages:
     return read_packages(folder)
 
 
+def _check_free(folder: Path, bots: int) -> None:
+    """Refuse a folder that is missing or holds the files of another match."""
+    present = {file.name for file in folder.iterdir()}
+    for name in (f"bot{seat}.{kind}" for seat in range(bots) for kind in ("jsonl", "log")):
+        if name in present:
+            raise FileExistsError(EEXIST, os.strerror(EEXIST), str(folder / name))
+
+
 def run_match(
     request: MatchRequest,
     game: Host,
@@ -149,9 +159,9 @@ def run_match(
             organiser until the match is over.
         seed: The master seed. The usual value is a new secret one.
         launcher: How the bots are started. The usual value is `best_launcher()`.
-        author_files: An empty folder for what the author of a bot may want to see: `bot0.jsonl`
+        author_files: A folder for what the author of a bot may want to see: `bot0.jsonl`
             with all that was sent to the first bot, and `bot0.log` with its standard error. Give
-            each author only their own.
+            each author only their own. Files of an earlier match are never replaced.
 
     Returns:
         The result. A match that is void has no scores. Its notes say why.
@@ -161,6 +171,8 @@ def run_match(
             be used, or a ranked match lacks a protection.
         OSError: If a file cannot be read or written.
     """
+    if author_files is not None:
+        _check_free(author_files, len(request.bots))
     launcher = launcher or best_launcher()
     with ExitStack() as after:
         folders = [bot.folder.absolute() for bot in request.bots]
@@ -202,9 +214,10 @@ def run_match(
         file = after.enter_context(replay.open("xb"))
         try:
             report = play_match(settings, game, supervisor, file, seed=seed)
-        except ValueError:  # Nothing has been started or written.
+        except ValueError:
             file.close()
-            replay.unlink()
+            if not replay.stat().st_size:  # Nothing has been started. Otherwise it is evidence.
+                replay.unlink()
             raise
         if author_files is not None:
             for seat, log in enumerate(report.logs):
