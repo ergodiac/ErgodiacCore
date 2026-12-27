@@ -445,6 +445,18 @@ def _place(draw: DrawRecord, chooser: Chooser) -> int:
     return last - near if chooser.below(2) else near
 
 
+def _which(draws: Sequence[DrawRecord], usable: Sequence[int], chooser: Chooser) -> int:
+    """Choose which draw of a long match to change.
+
+    A long match can have one deal of hidden cards and a hundred open rolls. So half of the choices
+    take the stream first, and then one of its draws.
+    """
+    if chooser.below(2):
+        return chooser.one(usable)
+    stream = chooser.one(list(dict.fromkeys(draws[number].stream for number in usable)))
+    return chooser.one([number for number in usable if draws[number].stream == stream])
+
+
 def pairs(
     rules: Sequence[Rule],
     match: Callable[[], Table],
@@ -474,7 +486,8 @@ def pairs(
     for _ in range(_TRIES if hides else 1):
         change = _swap(original, chooser) if not usable or chooser.below(3) == 0 else None
         if change is None and usable:
-            number = chooser.one(usable)
+            by_stream = original.subject.player is not None
+            number = _which(draws, usable, chooser) if by_stream else chooser.one(usable)
             change = Change(number, _place(draws[number], chooser), chooser.below(1 << 16))
         if change is not None:
             counted |= _Pair(rules, original, change, views).run(failed)

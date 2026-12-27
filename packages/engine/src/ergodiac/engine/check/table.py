@@ -3,7 +3,7 @@
 import hashlib
 import json
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import cast, final
 
@@ -32,18 +32,24 @@ from ergodiac.engine.check.report import Steps
 __all__ = [
     "FAULTS",
     "MOST_STEPS",
+    "MOST_STEPS_WITH_PLAYER",
     "STOP",
     "BrokenError",
     "Failures",
+    "Mixture",
+    "Player",
+    "PlayerError",
     "Replay",
     "StuckError",
     "Subject",
     "Table",
     "accept",
+    "ask_player",
     "base_action",
     "choose_action",
     "is_position",
     "play",
+    "player_mistake",
     "send",
 ]
 
@@ -53,6 +59,15 @@ STOP = b'{"call":"stop"}'
 MOST_STEPS = 200
 """How much of a long match is played, except where the whole match matters."""
 
+MOST_STEPS_WITH_PLAYER = 1000
+"""The same if the caller gave a player, who is there to reach the later parts."""
+
+type Player = Callable[[Request], Mapping[str, object]]
+"""Gets what a bot would get, and returns a legal action."""
+
+# One move in this many is random in the matches in which the player makes odd moves.
+_ODD_MOVE = 8
+_SHOWN = 300
 
 FAULTS = ("timeout", "invalid", "error", "crash", "protocol", "limit_exceeded")
 
@@ -66,6 +81,29 @@ class BrokenError(Exception):
         self.steps: Steps = steps
         # The check that found it, where one test serves for several.
         self.code: str = code
+
+
+class PlayerError(ValueError):
+    """The player that the caller gave did something wrong. The game may be right.
+
+    Attributes:
+        request: What the player was asked, so that `player(error.request)` shows it again.
+    """
+
+    request: Request | None = None
+
+
+def player_mistake(problem: str, request: Request) -> PlayerError:
+    """Say what the player did wrong, and when."""
+    asked = f"It was asked for the phase {request.phase!r} as player {request.seat}"
+    seen = _cut(json.dumps(request.observation))
+    error = PlayerError(f"the player is wrong, not the game: {problem}. {asked}, and saw {seen}")
+    error.request = request
+    return error
+
+
+def _cut(text: str) -> str:
+    return text if len(text) <= _SHOWN else f"{text[:_SHOWN]}..."
 
 
 class StuckError(Exception):
@@ -88,6 +126,9 @@ class Subject:
         examples: Actions for the free rules, which the caller gave.
         largest_bytes: The size of the largest position.
         slowest_ms: The time of the slowest step.
+        player: Makes sensible moves, if the caller gave one.
+        most_steps: How much of a long match is played, except where the whole match matters.
+        length: The steps of the longest match that the player played alone.
     """
 
     game: GameClass
@@ -98,6 +139,9 @@ class Subject:
     seen: set[str] = field(default_factory=set)
     largest_bytes: int = 0
     slowest_ms: float = 0.0
+    player: Player | None = None
+    most_steps: int = MOST_STEPS
+    length: int = 1
 
     def table(self, chooser: Chooser) -> "Table":
         """Prepare a match with a random seed and number of players."""
@@ -107,7 +151,7 @@ class Subject:
         return Table(self, players, GameSeed(digest.hexdigest()))
 
     def played(self, chooser: Chooser, usual: int | None = None) -> "Table":
-        """Play a match of random legal actions.
+        """Play a match of legal actions.
 
         Args:
             chooser: Makes the choices.
@@ -196,6 +240,40 @@ class Replay:
 
 
 @final
+@dataclass(frozen=True, slots=True)
+class Mixture:
+    """Which moves of a match are random, if the caller gave a player who makes the others.
+
+    Attributes:
+        start: The first step that may have a random move, or None if the player makes every move.
+        one_in: From then on, one move in this many is random.
+    """
+
+    start: int | None
+    one_in: int = 1
+
+    @classmethod
+    def choose(cls, chooser: Chooser, length: int) -> "Mixture":
+        """Choose one of four kinds, which are equally likely.
+
+        The player makes every move; or all are random; or the player starts, and from some step
+        on either one move in eight or every move is random. So odd moves also come late.
+        """
+        kind = chooser.below(4)
+        if kind == 0:
+            return cls(None)
+        if kind == 1:
+            return cls(0)
+        return cls(chooser.below(length), one_in=_ODD_MOVE if kind == 2 else 1)  # noqa: PLR2004  # reason: one of the four kinds chosen above
+
+    def is_random(self, step: int, chooser: Chooser) -> bool:
+        """Choose whether a move in this step is random."""
+        if self.start is None or step < self.start:
+            return False
+        return chooser.below(self.one_in) == self.one_in - 1
+
+
+@final
 class Table:
     """One match, with a record of everything that the game answered."""
 
@@ -224,6 +302,9 @@ class Table:
         self.replies: list[tuple[Reply, ...]] = []
         self.asked: tuple[Request, ...] = ()
         self.accepted: dict[str, JsonObject] = {}
+        # Who makes the moves, chosen at the first one, and whether the player made the last one.
+        self.mixture: Mixture | None = None
+        self.by_player = False
         self.positions: list[Position] = []
         self._last = subject.described
         self._took_ms = 0.0
@@ -343,8 +424,49 @@ def accept(table: Table, request: Request, action: JsonObject) -> None:
         table.subject.seen.add("accepted")
 
 
+def ask_player(player: Player, request: Request) -> JsonObject:
+    """Ask the player for an action. Whether it is legal is not checked.
+
+    Raises:
+        PlayerError: If the player fails, or returns something that is not an action.
+    """
+    try:
+        # A copy, so that a player who changes it does not change the match.
+        action = plain(player(request.model_copy(deep=True)), "the action")
+    except GameError as error:
+        raise player_mistake(str(error), request) from error
+    except (Exception, SystemExit) as error:
+        raise player_mistake(f"{type(error).__name__}: {error}", request) from error
+    if not isinstance(action, dict):
+        message = f'it must return an action, such as {{"kind": "pass"}}, not {action!r}'
+        raise player_mistake(message, request)
+    return action
+
+
+def _sensible_action(table: Table, player: Player, request: Request) -> JsonObject:
+    """Get a legal action from the player.
+
+    Raises:
+        PlayerError: If the player fails, or the action is not legal.
+        GameError: If the game cannot say whether it is legal.
+    """
+    action = ask_player(player, request)
+    table.subject.seen.update("free" if rule.free else "listed" for rule in request.legal)
+    shown = json.dumps(action)
+    try:
+        reason = table.refusal(request.seat, action)
+    except GameError as error:
+        message = f"{error}, when asked about {_cut(shown)} from player {request.seat}"
+        raise GameError(message) from error
+    if reason is not None:
+        raise player_mistake(f"{_cut(shown)} is not legal: {reason}", request)
+    if any(rule.free and rule.kind == action["kind"] for rule in request.legal):
+        accept(table, request, action)
+    return action
+
+
 def choose_action(table: Table, request: Request, chooser: Chooser) -> JsonObject:
-    """Choose a legal action.
+    """Choose a legal action, which is random or comes from the player that the caller gave.
 
     Args:
         table: The match.
@@ -356,7 +478,15 @@ def choose_action(table: Table, request: Request, chooser: Chooser) -> JsonObjec
 
     Raises:
         StuckError: If every rule is free, and no legal action was found.
+        PlayerError: If the player fails, or its action is not legal.
     """
+    subject = table.subject
+    if subject.player is not None:
+        if table.mixture is None:
+            table.mixture = Mixture.choose(chooser, subject.length)
+        table.by_player = not table.mixture.is_random(len(table.replies), chooser)
+        if table.by_player:
+            return _sensible_action(table, subject.player, request)
     rule = chooser.one(request.legal)
     table.subject.seen.add("free" if rule.free else "listed")
     # The runner plays the default action when a bot fails, so it must work as well.
@@ -431,19 +561,21 @@ class Failures:
 
 
 def play(
-    table: Table, chooser: Chooser, most: int = MOST_STEPS, failures: Failures | None = None
+    table: Table, chooser: Chooser, most: int | None = None, failures: Failures | None = None
 ) -> Iterator[Position]:
-    """Play a match of random legal actions.
+    """Play a match of legal actions, by `choose_action`.
 
     Args:
         table: The match, which has not started.
         chooser: Makes the choices.
-        most: When to stop.
+        most: When to stop. If it is None, `Subject.most_steps` decides.
         failures: Which bots fail, or None if none does.
 
     Yields:
         Each position, from the first.
     """
+    usual = table.subject.most_steps
+    most = usual if most is None else most
     table.start()
     yield table.position
     while not table.position.over and len(table.replies) < most:
@@ -457,5 +589,5 @@ def play(
             ]
         )
         yield table.position
-    if not table.position.over and most == MOST_STEPS:
+    if not table.position.over and most == usual:
         table.subject.seen.add("cut")

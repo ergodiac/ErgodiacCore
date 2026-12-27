@@ -18,7 +18,6 @@ from pydantic import BaseModel
 from ergodiac.core.boundary import GameError, Position, Reply
 from ergodiac.engine.check.choose import Chooser, mutate
 from ergodiac.engine.check.table import (
-    MOST_STEPS,
     BrokenError,
     Failures,
     Replay,
@@ -45,6 +44,7 @@ __all__ = [
     "score",
     "separate",
     "speed",
+    "wrong_answer",
 ]
 
 _NOTABLE_MS = 5
@@ -55,7 +55,8 @@ _LONGEST = 100_000
 type Matches = Callable[[], Table]
 
 
-def _wrong_answer(table: Table, error: GameError) -> BrokenError:
+def wrong_answer(table: Table, error: GameError) -> BrokenError:
+    """Say that a match failed."""
     message = f"The game sent a wrong answer or failed: {error}."
     return BrokenError(message, table.steps())
 
@@ -79,7 +80,7 @@ def answers(subject: Subject, chooser: Chooser) -> int:
         for _ in play(table, chooser):
             pass
     except GameError as error:
-        raise _wrong_answer(table, error) from error
+        raise wrong_answer(table, error) from error
     return 1
 
 
@@ -123,7 +124,7 @@ class Survey:
                 if not position.over:
                     self._test("score", table, _check_score)
         except GameError as error:
-            _ = self.broken.setdefault("answers", _wrong_answer(table, error))
+            _ = self.broken.setdefault("answers", wrong_answer(table, error))
             if str(error).startswith(_NOT_QUIET):
                 # The library itself notices a question that draws or emits.
                 message = f"A question did more than answer: {error}. {_QUESTIONS}"
@@ -271,12 +272,15 @@ def refuse(subject: Subject, chooser: Chooser, failed: list[BrokenError]) -> int
     """
     table = subject.table(chooser)
     count = 0
+    # With a player, the later parts of a match are worth the time.
+    most = _REFUSE_STEPS if subject.player is None else subject.most_steps
     table.start()
-    while not table.position.over and len(table.replies) < _REFUSE_STEPS:
+    while not table.position.over and len(table.replies) < most:
         replies: list[Reply] = []
         odd = False
         for request in table.position.requests:
             action = choose_action(table, request, chooser)
+            sensible = table.by_player
             free = [rule.kind for rule in request.legal if rule.free]
             for _ in range(1 + chooser.below(4) if free else 0):
                 base = base_action(table, request, chooser.one(free), chooser)
@@ -293,7 +297,8 @@ def refuse(subject: Subject, chooser: Chooser, failed: list[BrokenError]) -> int
                     raise BrokenError(message, table.steps(note)) from error
                 count += 1
                 if reason is None:
-                    action = tried
+                    # An odd action in place of each sensible one would soon end the match.
+                    action = action if sensible else tried
                     accept(table, request, tried)
             odd = odd or any(rule == action["kind"] for rule in free)
             replies.append(Reply(seat=request.seat, action=action))
@@ -301,7 +306,7 @@ def refuse(subject: Subject, chooser: Chooser, failed: list[BrokenError]) -> int
             table.step(replies)
         except GameError as error:
             if not odd:
-                failed.append(_wrong_answer(table, error))
+                failed.append(wrong_answer(table, error))
                 raise
             message = (
                 f"The game failed after an action that refuse() allowed: {error}. If the action is "
@@ -331,7 +336,7 @@ def ends(subject: Subject, chooser: Chooser, left: list[int], failed: list[Broke
         for _ in play(table, chooser, allowed):
             pass
     except GameError as error:
-        failed.append(_wrong_answer(table, error))
+        failed.append(wrong_answer(table, error))
         raise
     finally:
         left[0] -= len(table.replies)
@@ -342,8 +347,9 @@ def ends(subject: Subject, chooser: Chooser, left: list[int], failed: list[Broke
         raise StuckError(message)
     if allowed < most:
         return 0
+    moves = "random legal actions" if subject.player is None else "legal actions"
     message = (
-        f"A match of random legal actions was not over after {most} steps, which is max_steps. "
+        f"A match of {moves} was not over after {most} steps, which is max_steps. "
         "Give the game a rule that ends it, or raise max_steps if long matches are normal."
     )
     raise BrokenError(message, table.steps())
@@ -397,11 +403,11 @@ def forfeits(subject: Subject, chooser: Chooser, usual: int, failed: list[Broken
     try:
         for position in play(table, chooser, most, failures):
             # The result of a long match is not checked after every step, which would take long.
-            if failures.used and not position.over and len(table.replies) < MOST_STEPS:
+            if failures.used and not position.over and len(table.replies) < subject.most_steps:
                 _check_score(table)
     except GameError as error:
         if not failures.used:
-            failed.append(_wrong_answer(table, error))
+            failed.append(wrong_answer(table, error))
             raise
         message = (
             f"The game failed in a match in which a player had forfeited or had a fault: {error}. "
