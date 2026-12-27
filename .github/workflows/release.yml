@@ -5,7 +5,8 @@
 # and those environments (trusted publishing), so no password or token is stored anywhere.
 #
 # Each package has its own environment, because PyPI does not accept two new projects with the same
-# repository, workflow and environment. `ergodiac-native` is not published yet.
+# repository, workflow and environment. `ergodiac-native` and `ergodiac-games-kaboom` are not
+# published yet.
 name: release
 
 on:
@@ -99,7 +100,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        package: [ergodiac-engine, ergodiac-games-kaboom, ergodiac-viewers]
+        package: [ergodiac-engine, ergodiac-viewers]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment:

@@ -16,7 +16,7 @@ only after you approve it:
 | Stage | Packages | Why then |
 |---|---|---|
 | 1 | `ergodiac-core`, `ergodiac-sdk` | They need no other Ergodiac package |
-| 2 | `ergodiac-engine`, `ergodiac-games-kaboom`, `ergodiac-viewers` | They need `ergodiac-core` |
+| 2 | `ergodiac-engine`, `ergodiac-viewers` | They need `ergodiac-core` |
 | 3 | `ergodiac` | It needs all the others |
 
 A stage starts only when the one before it has finished, so everything on PyPI can be installed at
@@ -25,6 +25,10 @@ publishing*), and PyPI answers with a key that lasts 15 minutes.
 
 `ergodiac-native` is not published. It is a placeholder that no package needs, and PyPI refuses the
 wheel that our build makes (its name ends in `linux_x86_64`, and PyPI wants `manylinux`).
+
+`ergodiac-games-kaboom` is not published either, because it is still empty. It has the classifier
+`Private :: Do Not Upload`, which PyPI refuses. When the game is there, take that line out, and add the
+package to stage 2 of the workflow, to the lists on this page and to the dependencies of `ergodiac`.
 
 ## Once, before the first release
 
@@ -40,7 +44,7 @@ wheel that our build makes (its name ends in `linux_x86_64`, and PyPI wants `man
 
 Do not make an API token. This set-up does not use one.
 
-### 2. Six environments on GitHub
+### 2. Five environments on GitHub
 
 Do this **before** step 3. If the workflow runs and an environment is missing, GitHub creates it
 without any protection.
@@ -50,7 +54,6 @@ In the repository, open Settings, then Environments, then "New environment". Mak
 - `pypi-ergodiac-core`
 - `pypi-ergodiac-sdk`
 - `pypi-ergodiac-engine`
-- `pypi-ergodiac-games-kaboom`
 - `pypi-ergodiac-viewers`
 - `pypi-ergodiac`
 
@@ -85,8 +88,7 @@ uploaded. So for the first release:
 | When | Add publishers for |
 |---|---|
 | Before you start | `ergodiac-core`, `ergodiac-sdk`, `ergodiac-engine` |
-| After stage 1 | `ergodiac-games-kaboom`, `ergodiac-viewers` |
-| After stage 2 | `ergodiac` |
+| After stage 1 | `ergodiac-viewers`, `ergodiac` |
 
 A pending publisher does not reserve the name. Until the upload, someone else can take it.
 
@@ -110,7 +112,7 @@ A pending publisher does not reserve the name. Until the upload, someone else ca
    `README.md`, `SECURITY.md`, `CHANGELOG.md` and at the top of this page. Check that each
    `packages/*/README.md` still describes its package, because it becomes the page on PyPI.
 4. Decide whether every package does something useful. PyPI may remove empty projects that only hold
-   a name. `ergodiac` needs all five others, so either none of them is empty, or the empty one is
+   a name. `ergodiac` needs all four others, so either none of them is empty, or the empty one is
    first taken out of its dependencies and out of the workflow.
 5. Run `sh scripts/check.sh`, merge the pull request, and wait until the `ci` check is green on
    `main`.
@@ -138,7 +140,7 @@ missing one that it needs.
    trial/bin/ergodiac --version             # on Windows: trial\Scripts\ergodiac
    ```
 
-2. Read the six pages on PyPI, such as <https://pypi.org/project/ergodiac/>.
+2. Read the five pages on PyPI, such as <https://pypi.org/project/ergodiac/>.
 3. On GitHub, make a release with the new tag `v0.0.1` on the commit that the workflow built, and
    copy the text of the changelog into it.
 
@@ -155,7 +157,7 @@ missing one that it needs.
 
 **To yank** a release: open `https://pypi.org/manage/project/NAME/releases/`, then Options, then
 Yank, and give the reason. `pip` then skips that version, unless someone asks for exactly that one.
-Do it for all six packages, and start with `ergodiac`. A yank can be taken back.
+Do it for all five packages, and start with `ergodiac`. A yank can be taken back.
 
 **Do not delete** a release. It breaks the installation of everyone who asks for that version, and
 the number stays used.

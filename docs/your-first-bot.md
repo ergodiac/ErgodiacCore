@@ -45,7 +45,7 @@ You need Python 3.12 or newer from [python.org](https://www.python.org/downloads
 `sudo apt install python3-venv`.) Instead of `uv pip install`, type:
 
 ```sh
-pip install ./packages/core ./packages/engine ./packages/games-kaboom ./packages/sdk ./packages/viewers ./packages/cli
+pip install ./packages/core ./packages/engine ./packages/sdk ./packages/viewers ./packages/cli
 ```
 
 </details>
