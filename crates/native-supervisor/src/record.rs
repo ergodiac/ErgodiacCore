@@ -32,6 +32,11 @@ fn line_fact(line: Line, at: i64) -> Fact {
 }
 
 impl Record {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn fact_count(&self) -> usize {
+        self.facts.len() + usize::from(self.final_fact.is_some())
+    }
+
     /// Queue a line found at the given time.
     pub fn add(&mut self, line: Line, at: i64) {
         self.facts.push_back(line_fact(line, at));
