@@ -181,6 +181,7 @@ name = "ergodiac-native-supervisor"
 version = "0.0.0"
 dependencies = [
  "proptest",
+ "rustix",
 ]
 
 [[package]]
