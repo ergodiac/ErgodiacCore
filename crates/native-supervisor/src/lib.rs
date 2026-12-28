@@ -5,6 +5,8 @@ pub mod lines;
 #[cfg(target_os = "linux")]
 pub mod program;
 pub mod record;
+#[cfg(target_os = "linux")]
+pub mod watch;
 
 #[cfg(test)]
 mod lines_tests;
