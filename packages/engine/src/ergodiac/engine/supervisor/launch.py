@@ -6,16 +6,18 @@ import shutil
 import signal
 import subprocess
 import sys
-from collections.abc import Mapping
-from contextlib import suppress
+from collections.abc import Generator, Mapping
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Protocol, cast, final
 
+from ergodiac.engine.supervisor.plan import Plan
+
 __all__ = [
     "PYTHON_NAMES",
     "BotProgram",
-    "Launched",
+    "Endable",
     "Launcher",
     "Limits",
     "PlainLauncher",
@@ -24,6 +26,8 @@ __all__ = [
     "find_program",
     "is_own_fault",
     "one_thread",
+    "spawn",
+    "start_plain",
 ]
 
 PYTHON_NAMES = ("python", "python3")
@@ -118,7 +122,15 @@ class Protections:
         return [name for name, value in holds.items() if not value]
 
 
-class Launched(Protocol):
+class Endable(Protocol):
+    """A bot that can be ended by force."""
+
+    def end(self) -> None:
+        """End the program and its children, also if it is paused or has ended."""
+        ...
+
+
+class Launched(Endable, Protocol):
     """A program that was started. Everything here can be called from any thread, and repeated."""
 
     @property
@@ -132,10 +144,6 @@ class Launched(Protocol):
 
     def resume(self) -> None:
         """Let them go on."""
-        ...
-
-    def end(self) -> None:
-        """End the program and its children by force, also if it is paused or has ended."""
         ...
 
     def not_started(self, log: bytes) -> tuple[str, bool] | None:
@@ -163,7 +171,7 @@ class Launched(Protocol):
 
 
 class Launcher(Protocol):
-    """Starts bots, with a certain protection."""
+    """Plans how to start bots, with a certain protection."""
 
     @property
     def name(self) -> str:
@@ -183,8 +191,8 @@ class Launcher(Protocol):
         """
         ...
 
-    def launch(self, program: BotProgram, limits: Limits, seat: int) -> Launched:
-        """Start a bot.
+    def plan(self, program: BotProgram, limits: Limits, seat: int) -> Plan:
+        """Plan how to start a bot.
 
         Args:
             program: The bot.
@@ -192,10 +200,18 @@ class Launcher(Protocol):
             seat: Its player number, from 0.
 
         Returns:
-            The running program.
+            The plan for the starter.
 
         Raises:
             OSError: If it cannot be started. `is_own_fault` says who is to blame.
+        """
+        ...
+
+    def started(self, bot: Endable | None) -> None:
+        """Hear about a start after the bot is ready to be stopped.
+
+        Args:
+            bot: The bot, or None if the program did not start.
         """
         ...
 
@@ -297,7 +313,7 @@ class _Plain:
 
 @final
 class PlainLauncher:
-    """Starts bots as ordinary programs, with little protection.
+    """Plans to start bots as ordinary programs, with little protection.
 
     A bot can read the user's files and the memory of the runner, with the seed in it. This is for
     one's own bots on one's own computer.
@@ -311,25 +327,80 @@ class PlainLauncher:
         """What holds: nothing that every bot has to respect."""
         return Protections()
 
-    def launch(self, program: BotProgram, limits: Limits, seat: int) -> Launched:
-        """Start a bot. See `Launcher`."""
+    def plan(self, program: BotProgram, limits: Limits, seat: int) -> Plan:
+        """Plan a start. See `Launcher`."""
         del seat
         variables = environment(packages=program.packages)
+        # Keep the bot in the runner's session, so it is ended if it is paused when the runner dies.
+        return Plan(
+            command=tuple(find_program(program, variables.get("PATH"))),
+            folder=str(program.folder),
+            environment=variables,
+            memory_bytes=limits.memory_bytes if sys.platform == "linux" else None,
+        )
+
+    def started(self, bot: Endable | None) -> None:
+        """Leave the started bot to the supervisor."""
+        del bot
+
+
+def _file_of(data: bytes, keeping: ExitStack) -> int:
+    """Keep a file without a name open until the program has it."""
+    if sys.platform != "linux":
+        message = "the fence needs Linux"
+        raise OSError(message)
+    file = keeping.enter_context(os.fdopen(os.memfd_create("ergodiac"), "w+b"))
+    _ = file.write(data)
+    _ = file.seek(0)
+    return file.fileno()
+
+
+@contextmanager
+def spawn(plan: Plan) -> Generator[tuple[subprocess.Popen[bytes], int]]:
+    """Start the program and hand it over, with the reading end of its status pipe, if any."""
+    command = list(plan.command)
+    given: list[int] = []
+    status = -1
+    with ExitStack() as reading, ExitStack() as giving:
+        for option, data in plan.files:
+            number = _file_of(data, giving)
+            given.append(number)
+            command.extend((option, str(number)))
+        if plan.status is not None:
+            status, writing = os.pipe()
+            _ = reading.callback(os.close, status)
+            _ = giving.callback(os.close, writing)
+            os.set_blocking(status, False)  # reason: it takes no name
+            given.append(writing)
+            command.extend((plan.status, str(writing)))
         process = subprocess.Popen(  # noqa: S603  # reason: running the bot's own program is the purpose
-            find_program(program, variables.get("PATH")),
-            cwd=program.folder,
-            env=variables,
+            [*command, *plan.arguments],
+            cwd=plan.folder,
+            env=plan.environment,
             bufsize=0,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            # A group of its own, but in the session of the runner. If the runner is killed, the
-            # system then ends the bots that are paused, which would otherwise stay for ever. In a
-            # session of its own, a bot would not get that signal.
-            process_group=None if sys.platform == "win32" else 0,
+            pass_fds=given,
+            start_new_session=plan.own_session,
+            process_group=None if plan.own_session else 0,
         )
-        if sys.platform == "linux" and limits.memory_bytes is not None:
-            _limit_memory(process.pid, limits.memory_bytes)
+        try:
+            giving.close()
+            yield process, status
+        except BaseException:
+            with process:
+                _Plain(process).end()
+            raise
+        if plan.group is not None:
+            _ = reading.pop_all()
+
+
+def start_plain(plan: Plan) -> Launched:
+    """Start a bot in an ordinary process group."""
+    with spawn(plan) as (process, _):
+        if plan.memory_bytes is not None:
+            _limit_memory(process.pid, plan.memory_bytes)
         return _Plain(process)
 
 

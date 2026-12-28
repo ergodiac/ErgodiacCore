@@ -244,6 +244,18 @@ def test_a_broken_fence_is_not_the_bots_fault(tmp_path):
     assert set(broken.problems) == set(Protections().missing())
 
 
+def test_a_missing_systemctl_is_explained_in_the_fact(monkeypatch):
+    def missing(*args, **kwargs):
+        raise FileNotFoundError("systemctl is missing")
+
+    monkeypatch.setattr("ergodiac.engine.supervisor.fence.make_filter", lambda: b"")
+    monkeypatch.setattr(subprocess, "run", missing)
+    with Running(Fence(cores=[]), odd("echo")) as (supervisor, bot):
+        found = fact(supervisor, bot)
+        assert (found.kind, found.by_bot) == ("not_started", False)
+        assert found.detail == "the user's systemd does not answer: systemctl is missing"
+
+
 @fenced
 def test_a_missing_tool_is_explained(monkeypatch, tmp_path):
     fence = Fence()
@@ -390,6 +402,12 @@ def test_a_bot_may_open_the_usual_number_of_files_wherever_it_runs(fence):
                 assert bot.take_log() == b""
     finally:
         resource.setrlimit(resource.RLIMIT_NOFILE, (now, most))
+
+
+@fenced
+def test_the_memory_of_a_bot_that_crashes_is_not_saved(fence):
+    code = "import resource; print(*resource.getrlimit(resource.RLIMIT_CORE), flush=True)"
+    assert ask(fence, HERE, code) == b"0 0"
 
 
 @fenced

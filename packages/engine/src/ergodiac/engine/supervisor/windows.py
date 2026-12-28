@@ -11,12 +11,13 @@ from typing import cast, final
 
 from ergodiac.engine.supervisor.launch import (
     BotProgram,
-    Launched,
+    Endable,
     Limits,
     Protections,
     environment,
     find_program,
 )
+from ergodiac.engine.supervisor.plan import Plan
 
 __all__ = ["JobLauncher"]
 
@@ -162,17 +163,16 @@ if sys.platform == "win32":
                     self._closed = True
                     _ = _call(_kernel.CloseHandle, self._job)
 
-    def _start(program: BotProgram, limits: Limits) -> _Job:
+    def start_job(plan: Plan) -> _Job:
+        """Start a bot in its own job object."""
         wanted = _Limits()
         wanted.flags = _KILL_ON_CLOSE
-        if limits.memory_bytes is not None:
+        if plan.memory_bytes is not None:
             wanted.flags |= _JOB_MEMORY
-            wanted.job_memory = limits.memory_bytes
-        if limits.processes is not None:
+            wanted.job_memory = plan.memory_bytes
+        if plan.processes is not None:
             wanted.flags |= _ACTIVE_PROCESSES
-            wanted.processes = limits.processes
-        variables = environment(packages=program.packages)
-        command = find_program(program, variables.get("PATH"))
+            wanted.processes = plan.processes
         job = _must(_kernel.CreateJobObjectW, None, None)
         try:
             _ = _must(
@@ -181,9 +181,9 @@ if sys.platform == "win32":
             )
             # It must be in the job before it runs, or it could start a child outside it.
             process = subprocess.Popen(  # noqa: S603  # reason: running the bot's own program is the purpose
-                command,
-                cwd=program.folder,
-                env=variables,
+                (*plan.command, *plan.arguments),
+                cwd=plan.folder,
+                env=plan.environment,
                 bufsize=0,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
@@ -206,7 +206,7 @@ if sys.platform == "win32":
 
 @final
 class JobLauncher:
-    """Starts bots on Windows. They end together, and their memory and processes are limited.
+    """Plans a start on Windows. Bots end together, with limits on memory and processes.
 
     A bot can still read the user's files and the memory of the runner, with the seed in it. This is
     for one's own bots.
@@ -226,7 +226,7 @@ class JobLauncher:
             return Protections()
         asked = Limits(memory_bytes=200 << 20, processes=8)
         try:
-            launched = _start(BotProgram(("python", "-c", ""), Path.cwd()), asked)
+            launched = start_job(self.plan(BotProgram(("python", "-c", ""), Path.cwd()), asked, 0))
         except OSError:
             return Protections()
         try:
@@ -245,10 +245,21 @@ class JobLauncher:
             processes=bool(found.flags & _ACTIVE_PROCESSES) and found.processes == asked.processes,
         )
 
-    def launch(self, program: BotProgram, limits: Limits, seat: int) -> Launched:
-        """Start a bot. See `Launcher`."""
+    def plan(self, program: BotProgram, limits: Limits, seat: int) -> Plan:
+        """Plan a start. See `Launcher`."""
         del seat
         if sys.platform != "win32":
             message = "job objects need Windows"
             raise OSError(message)
-        return _start(program, limits)
+        variables = environment(packages=program.packages)
+        return Plan(
+            command=tuple(find_program(program, variables.get("PATH"))),
+            folder=str(program.folder),
+            environment=variables,
+            memory_bytes=limits.memory_bytes,
+            processes=limits.processes,
+        )
+
+    def started(self, bot: Endable | None) -> None:
+        """Leave the started bot to the supervisor."""
+        del bot

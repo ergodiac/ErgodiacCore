@@ -21,11 +21,14 @@ from typing import Final, final
 from ergodiac.engine.supervisor.launch import (
     PYTHON_NAMES,
     BotProgram,
+    Endable,
     Launched,
     Limits,
     Protections,
     one_thread,
+    spawn,
 )
+from ergodiac.engine.supervisor.plan import Plan
 from ergodiac.engine.supervisor.seccomp import make_filter
 from ergodiac.engine.supervisor.trial import try_out
 
@@ -140,17 +143,6 @@ def _limit_files(soft: int, hard: int) -> tuple[str, str]:
     return "prlimit", f"--nofile={soft}:{hard}"
 
 
-def _file_of(data: bytes) -> int:
-    """Put data into a file without a name, and return its open number."""
-    if sys.platform != "linux":
-        message = "the fence needs Linux"
-        raise FenceError(message)
-    number = os.memfd_create("ergodiac")
-    _ = os.write(number, data)
-    _ = os.lseek(number, 0, os.SEEK_SET)
-    return number
-
-
 @final
 class _Fenced:
     """A bot behind the fence."""
@@ -211,7 +203,7 @@ class _Fenced:
 
     def not_started(self, log: bytes) -> tuple[str, bool] | None:
         # `bwrap` writes how the program ended only if the program was there and ran.
-        if self._forced or b'"exit-code"' in self._read_status():
+        if self._forced or self._status < 0 or b'"exit-code"' in self._read_status():
             return None
         detail = log[:300].decode(errors="replace").strip()
         return detail or "the fence ended", log.startswith(b"bwrap: execvp ")
@@ -246,9 +238,22 @@ class _Fenced:
                 _ = _systemctl("reset-failed", self._group.name)
 
 
+def start_fenced(plan: Plan) -> Launched:
+    """Start a bot behind the fence."""
+    if plan.group is None:
+        message = "the fence needs a control group"
+        raise ValueError(message)
+    try:
+        with spawn(plan) as (process, status):
+            return _Fenced(process, Path(plan.group), status)
+    except FileNotFoundError as error:
+        message = f"the fence needs a program that is not installed: {error}"
+        raise FenceError(message) from None
+
+
 @final
 class Fence:
-    """Starts bots behind a fence. This needs Linux with `bwrap` and a user's `systemd`.
+    """Plans to start bots behind a fence. This needs Linux with `bwrap` and a user's `systemd`.
 
     Before it says what holds, it starts a program that tries to get out. That takes about a second,
     once for each object.
@@ -287,7 +292,9 @@ class Fence:
     def problems(self) -> dict[str, str]:
         """Which protections do not hold, each with the reason."""
         self._sweep()
-        return try_out(self.launch, _VARIABLES)
+        return try_out(
+            lambda program, limits, seat: start_fenced(self.plan(program, limits, seat)), _VARIABLES
+        )
 
     @property
     def protections(self) -> Protections:
@@ -332,8 +339,8 @@ class Fence:
             first = f"{home}/bin/python{sys.version_info[0]}.{sys.version_info[1]}"
         return [first, *rest]
 
-    def launch(self, program: BotProgram, limits: Limits, seat: int) -> Launched:
-        """Start a bot. See `Launcher`."""
+    def plan(self, program: BotProgram, limits: Limits, seat: int) -> Plan:
+        """Plan a start. See `Launcher`."""
         if not program.folder.is_dir():
             raise NotADirectoryError(20, os.strerror(20), str(program.folder))
         unit = f"ergodiac-{os.getpid()}-{secrets.token_hex(8)}.scope"
@@ -347,54 +354,35 @@ class Fence:
         core = ["taskset", "-c", str(self._cores[seat % len(self._cores)])] if self._cores else []
         now, most = _open_files()
         fewer = min(now, _OPEN_FILES)
-        status, writes_status = os.pipe()
-        os.set_blocking(status, False)  # reason: it takes no name
-        given = [writes_status]
         # The order matters: `_options` empties the environment, and ends by closing the root.
         shown = named = ()
         if program.packages is not None:
             shown = ("--ro-bind", str(program.packages), _PACKAGES)
             named = ("--setenv", "PYTHONPATH", _PACKAGES)
-        try:
-            given.append(_file_of(self._filter))
-            options = [
-                *shown,
-                *self._options(program.folder.absolute()),
-                *named,
-                *("--json-status-fd", str(given[0]), "--seccomp", str(given[1])),
-            ]
-            given.append(_file_of(b"".join(os.fsencode(option) + b"\0" for option in options)))
-            process = subprocess.Popen(  # noqa: S603  # reason: running the bot's own program is the purpose
-                [
-                    *core,
-                    *_limit_files(most, most),
-                    *("systemd-run", "--user", "--scope", "--quiet"),
-                    *(f"--unit={unit}", f"--slice={_SLICE}"),
-                    *(word for bound in bounds for word in ("-p", bound)),
-                    *("--", *_limit_files(fewer, fewer)),
-                    *("bwrap", "--args", str(given[2]), "--", *self._command(program)),
-                ],
-                cwd="/",
-                env=_runner_environment(),
-                bufsize=0,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                pass_fds=given,
-                start_new_session=True,
-            )
-        except FileNotFoundError as error:
-            os.close(status)
-            message = f"the fence needs a program that is not installed: {error}"
-            raise FenceError(message) from None
-        except BaseException:
-            os.close(status)
-            raise
-        finally:
-            for number in given:
-                os.close(number)
-        _save_no_memory(process.pid)
-        return _Fenced(process, group, status)
+        options = (*shown, *self._options(program.folder.absolute()), *named)
+        contents = b"".join(os.fsencode(option) + b"\0" for option in options)
+        return Plan(
+            command=(
+                *core,
+                *_limit_files(most, most),
+                "--core=0:0",
+                *("systemd-run", "--user", "--scope", "--quiet"),
+                *(f"--unit={unit}", f"--slice={_SLICE}"),
+                *(word for bound in bounds for word in ("-p", bound)),
+                *("--", *_limit_files(fewer, fewer), "bwrap"),
+            ),
+            files=(("--args", contents), ("--seccomp", self._filter)),
+            status="--json-status-fd",
+            arguments=("--", *self._command(program)),
+            folder="/",
+            environment=_runner_environment(),
+            own_session=True,
+            group=str(group),
+        )
+
+    def started(self, bot: Endable | None) -> None:
+        """Leave the started bot to the supervisor."""
+        del bot
 
     def _sweep(self) -> None:
         """Remove what is left of runners that were killed."""
@@ -427,12 +415,3 @@ def _open_files() -> tuple[int, int]:
     import resource  # noqa: PLC0415  # reason: Windows does not have it
 
     return resource.getrlimit(resource.RLIMIT_NOFILE)
-
-
-def _save_no_memory(pid: int) -> None:
-    """Do not let the system save the memory of a bot that crashes."""
-    if sys.platform == "linux":
-        import resource  # noqa: PLC0415  # reason: other systems do not have it
-
-        with suppress(ProcessLookupError):
-            _ = resource.prlimit(pid, resource.RLIMIT_CORE, (0, 0))

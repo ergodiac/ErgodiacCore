@@ -22,6 +22,7 @@ from ergodiac.engine.supervisor.launch import (
     is_own_fault,
 )
 from ergodiac.engine.supervisor.packages import Packages
+from ergodiac.engine.supervisor.start import start
 
 __all__ = [
     "EXTRA_LINES",
@@ -151,15 +152,22 @@ class _ProcessBot:
     # What the supervisor uses.
 
     def start(self, launcher: Launcher, program: BotProgram, limits: Limits, seat: int) -> None:
-        self.started = time.perf_counter_ns()
         try:
-            launched = launcher.launch(program, limits, seat)
+            self._start(launcher, program, limits, seat)
+        finally:
+            launcher.started(self if self._launched is not None else None)
+
+    def _start(self, launcher: Launcher, program: BotProgram, limits: Limits, seat: int) -> None:
+        try:
+            plan = launcher.plan(program, limits, seat)
+            self.started = time.perf_counter_ns()
+            launched = start(plan)
         except OSError as error:
             with self._changes.condition:
                 self._final = Fact(
                     "not_started",
                     time.perf_counter_ns(),
-                    detail=error.strerror or type(error).__name__,
+                    detail=error.strerror or str(error) or type(error).__name__,
                     by_bot=is_own_fault(error),
                 )
             self._gone.set()
@@ -343,7 +351,7 @@ class ProcessSupervisor:
 
         Args:
             programs: The bots, in seat order.
-            launcher: Starts them.
+            launcher: Plans how they start.
             limits: What each may use.
             copies: An empty folder for what each bot is sent, such as `bot0.jsonl`. An author can
                 feed it to the bot again. It holds the bot's seed, so it is for nobody else.
@@ -373,6 +381,7 @@ class ProcessSupervisor:
     def report(self) -> JsonObject:
         """How the bots are run. See `Supervisor`."""
         report: JsonObject = {
+            "implementation": "python",
             "launcher": self._launcher.name,
             "protections": asdict(self.protections),
             "limits": asdict(self._limits),
