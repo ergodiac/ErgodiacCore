@@ -10,13 +10,13 @@ import time
 from pathlib import Path
 
 import pytest
+from outside import check_nothing_left, traces
 from scripted import MS
 from test_supervisor import SOON, fact, odd
 
 from ergodiac.engine.supervisor import (
     BotProgram,
     Fence,
-    FenceError,
     Limits,
     ProcessSupervisor,
     Protections,
@@ -34,13 +34,15 @@ def usable():
     if "ERGODIAC_NEEDS_FENCE" in os.environ:
         return ""
     try:
-        launched = Fence().launch(BotProgram(("python", "-c", ""), HERE), Limits(), 0)
+        fence = Fence()
     except OSError as error:
         return str(error)
-    _, log = launched.process.communicate(timeout=30)
-    launched.end()
-    launched.close()
-    return log.decode()
+    supervisor = ProcessSupervisor([BotProgram(("python", "-c", ""), HERE)], fence)
+    [bot] = supervisor.start()
+    found = fact(supervisor, bot)
+    supervisor.stop(0)
+    log = bot.take_log().decode()
+    return "" if (found.kind, log) == ("exited", "") else f"{found.kind}: {found.detail} {log}"
 
 
 WHY_NOT = usable()
@@ -53,17 +55,16 @@ def fence():
 
 
 class Running:
-    def __init__(self, fence, *programs, limits=LIMITS):
-        self.supervisor = ProcessSupervisor(programs, fence, limits)
+    def __init__(self, launcher, *programs, limits=LIMITS, packages=None):
+        self.before = traces()
+        self.supervisor = ProcessSupervisor(programs, launcher, limits, packages=packages)
 
     def __enter__(self):
         return self.supervisor, *self.supervisor.start()
 
     def __exit__(self, *_):
         self.supervisor.stop(0)
-        for bot in self.supervisor._bots:
-            assert bot.wait_gone(0)
-            assert not any(thread.is_alive() for thread in bot._threads)
+        check_nothing_left(self.supervisor, self.before)
 
 
 def units(runner=None):
@@ -133,34 +134,55 @@ def test_a_paused_bot_can_be_ended(fence):
 
 
 @fenced
-def test_pausing_leaves_no_file_open(fence):
-    def switches():
-        links = [file.readlink() for file in Path("/proc/self/fd").iterdir() if file.is_symlink()]
-        return [link for link in links if link.name == "cgroup.freeze"]
-
+@pytest.mark.xfail(
+    strict=False,  # On a busy machine, the group may exist by the time of the pause.
+    reason="the Python version loses a pause that comes before the bot has its group",
+)
+def test_a_pause_right_after_the_start_holds(fence):
     with Running(fence, odd("echo")) as (supervisor, bot):
+        bot.pause()
+        bot.send(b"x\n", asks=True)
+        assert fact(supervisor, bot, 2000).kind == "timeout"
+        bot.resume()
+        assert fact(supervisor, bot).line == b"x"
+
+
+@fenced
+def test_a_pause_that_is_taken_back_at_once_does_not_hold(fence):
+    with Running(fence, odd("echo")) as (supervisor, bot):
+        bot.pause()
+        bot.resume()
+        bot.send(b"x\n", asks=True)
+        assert fact(supervisor, bot).line == b"x"
+
+
+@fenced
+def test_pausing_leaves_no_file_open(fence):
+    with Running(fence, odd("echo")) as (supervisor, bot):
+        first = set()
         for number in range(20):
             line = b"%d" % number
             bot.pause()
             bot.send(line + b"\n", asks=True)
             bot.resume()
             assert fact(supervisor, bot).line == line
-        assert len(switches()) == 1
+            if number == 1:  # Before the first answer, perhaps there was nothing to pause.
+                first = traces()
+        assert traces() <= first
         bot.end()
         assert fact(supervisor, bot).kind == "exited"
-        launched = bot._launched
-        assert launched is not None
-        launched.pause()  # The group is gone, and this does nothing.
-        launched.resume()
-    launched.pause()
-    assert switches() == []
+        bot.pause()  # The group is gone, and this does nothing.
+        bot.resume()
 
 
 @fenced
-def test_the_exit_code_comes_through(fence):
-    with Running(fence, odd("exit", 3)) as (supervisor, bot):
+@pytest.mark.parametrize(("mode", "code"), [("exit", 3), ("signal", 9)])
+def test_the_exit_code_comes_through(fence, mode, code):
+    with Running(fence, odd(mode, code)) as (supervisor, bot):
         assert fact(supervisor, bot).line == b"bye"
-        assert fact(supervisor, bot).detail == "it ended with code 3"
+        found = fact(supervisor, bot)
+        shown = code if mode == "exit" else 128 + code
+        assert (found.kind, found.detail) == ("exited", f"it ended with code {shown}")
 
 
 @fenced
@@ -226,9 +248,11 @@ def test_a_broken_fence_is_not_the_bots_fault(tmp_path):
 def test_a_missing_tool_is_explained(monkeypatch, tmp_path):
     fence = Fence()
     monkeypatch.setenv("PATH", str(tmp_path))
-    with pytest.raises(FenceError):
-        fence.launch(odd("echo"), LIMITS, 0)
+    with Running(fence, odd("echo")) as (supervisor, bot):
+        found = fact(supervisor, bot)
+        assert (found.kind, found.by_bot) == ("not_started", False)
     assert set(fence.problems) == set(Protections().missing())
+    assert all("No such file" in reason for reason in fence.problems.values())
 
 
 @fenced
@@ -360,11 +384,10 @@ def test_a_bot_may_open_the_usual_number_of_files_wherever_it_runs(fence):
     try:
         for ours, expected in ((most, min(most, 1024)), (min(most, 512), min(most, 512))):
             resource.setrlimit(resource.RLIMIT_NOFILE, (ours, most))
-            launched = fence.launch(BotProgram(("python", "-c", code), HERE), LIMITS, 0)
-            output, log = launched.process.communicate(timeout=30)
-            launched.end()
-            launched.close()
-            assert (output.split(), log) == ([b"%d" % expected] * 2, b"")
+            with Running(fence, BotProgram(("python", "-c", code), HERE)) as (supervisor, bot):
+                assert fact(supervisor, bot).line.split() == [b"%d" % expected] * 2
+                assert fact(supervisor, bot).kind == "exited"
+                assert bot.take_log() == b""
     finally:
         resource.setrlimit(resource.RLIMIT_NOFILE, (now, most))
 
@@ -493,16 +516,8 @@ def test_what_a_killed_runner_left_is_removed():
     while subprocess.run(show, capture_output=True, check=False).stdout != b"active\n":
         assert time.monotonic() < until
         time.sleep(0.02)
-    Fence()._sweep()
+    assert Fence().problems == {}
     assert left.wait(SOON / 1000) != 0
-
-
-def test_only_the_group_of_a_bot_is_ever_written_to():
-    from ergodiac.engine.supervisor.fence import _Fenced  # noqa: PLC0415  # reason: not on Windows
-
-    for name in ("app.slice", "t3.scope", "ergodiac-1.service", ""):
-        with pytest.raises(ValueError, match="not the group of a bot"):
-            _Fenced(None, Path("/sys/fs/cgroup") / name, -1)  # pyright: ignore[reportArgumentType]  # reason: never used
 
 
 # The filter.

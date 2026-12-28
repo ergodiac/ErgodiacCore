@@ -8,6 +8,8 @@ import termios
 import time
 from pathlib import Path
 
+from outside import children
+
 from ergodiac.engine.supervisor import BotProgram, PlainLauncher, ProcessSupervisor
 
 SOON_NS = 20 * 10**9
@@ -51,7 +53,11 @@ if "stop" in sys.argv:
     say("stopped")
 else:
     echo.pause()
-    pids = [bot._launched.process.pid for bot in (echo, terminal) if bot._launched is not None]
-    os.waitpid(pids[0], os.WUNTRACED)  # Until it is really stopped.
-    say("paused", *pids)
+    # Both must really stand still. The other one does since it asked for the terminal.
+    until = time.monotonic() + SOON_NS / 10**9
+    while set(children().values()) != {"T"}:
+        if time.monotonic() > until:
+            sys.exit("a bot goes on although it is paused")
+        time.sleep(0.01)
+    say("paused", *children())
     time.sleep(60)

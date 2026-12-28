@@ -1,8 +1,11 @@
 """The rules of `specs/supervisor/README.md`, with real programs."""
 
+import ctypes
+import errno
 import io
 import json
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -12,6 +15,7 @@ from pathlib import Path
 
 import pytest
 from kuhn_poker import KuhnPoker
+from outside import all_gone, check_nothing_left, children, traces
 from scripted import MS
 
 from ergodiac.core.clock import Clock
@@ -43,15 +47,14 @@ def odd(*arguments):
 @contextmanager
 def running(*programs, grace_ms=0, **options):
     """Start bots, and check that nothing is left of them."""
+    before = traces()
     supervisor = ProcessSupervisor(programs, LAUNCHER, **options)
     bots = supervisor.start()
     try:
         yield (supervisor, *bots)
     finally:
         supervisor.stop(grace_ms)
-        for bot in bots:
-            assert bot.wait_gone(0)
-            assert not any(thread.is_alive() for thread in bot._threads)
+        check_nothing_left(supervisor, before)
 
 
 def fact(supervisor, bot, ms=SOON):
@@ -83,11 +86,15 @@ def is_running(pid):
     return state != "Z"
 
 
-def ends(pid):
+def soon(condition):
     until = time.monotonic() + SOON / 1000
-    while is_running(pid) and time.monotonic() < until:
+    while not (holds := condition()) and time.monotonic() < until:
         time.sleep(0.01)
-    return not is_running(pid)
+    return holds
+
+
+def ends(pid):
+    return soon(lambda: not is_running(pid))
 
 
 # Lines and times.
@@ -104,12 +111,13 @@ def test_lines_go_there_and_back():
 
 
 def test_a_bot_that_says_nothing_times_out_and_goes_on():
-    with running(odd("silent")) as (supervisor, bot):
+    with running(odd("echo")) as (supervisor, bot):
         deadline = supervisor.now() + 50 * MS
         found = fact(supervisor, bot, 50)
         assert (found.kind, found.at >= deadline) == ("timeout", True)
         assert supervisor.now() >= found.at
-        assert not bot.wait_gone(0)
+        bot.send(b"x\n", asks=True)
+        assert fact(supervisor, bot).line == b"x"
 
 
 def test_a_late_line_is_a_fact_for_the_next_deadline():
@@ -130,6 +138,40 @@ def test_a_line_that_came_in_time_counts_when_the_loop_is_slow():
         found = bot.poll(deadline)
         assert found is not None
         assert (found.kind, found.at <= deadline) == ("reply", True)
+
+
+def lateness(work):
+    """Say how much later than the bot itself the supervisor noted an answer, during some work."""
+    with running(odd("clock", 0.2)) as (supervisor, bot):
+        bot.send(b"warm\n", asks=True)
+        assert fact(supervisor, bot).kind == "reply"
+        bot.send(b"x\n", asks=True)
+        time.sleep(0.05)  # The line is on its way before the work starts.
+        work(supervisor)
+        found = fact(supervisor, bot)
+        late = found.at - int(found.line)  # Both use the clock of the system.
+        assert late >= 0
+        return late / MS
+
+
+def test_python_code_that_is_busy_does_not_hold_up_the_time():
+    def calculate(supervisor):
+        until = supervisor.now() + 1000 * MS
+        while supervisor.now() < until:
+            pass
+
+    # The Python version is up to about 10 ms late here. The rest is for a busy machine.
+    assert lateness(calculate) < 500
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no `usleep`")
+@pytest.mark.xfail(
+    strict=False,  # On a busy machine, the bot may answer before or after the call.
+    reason="the Python version can note no time during a call that keeps Python's lock",
+)
+def test_a_long_call_into_c_does_not_hold_up_the_time():
+    # `PyDLL` keeps the lock during the call, as reading a large JSON text does.
+    assert lateness(lambda _: ctypes.PyDLL(None).usleep(1_000_000)) < 500
 
 
 def test_bots_do_not_wait_for_each_other():
@@ -177,6 +219,15 @@ def test_the_last_lines_come_before_the_end(code):
         assert fact(supervisor, bot) is final
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no signals")
+@pytest.mark.parametrize("number", [9, 15])
+def test_a_signal_can_end_a_bot(number):
+    with running(odd("signal", number)) as (supervisor, bot):
+        assert fact(supervisor, bot).line == b"bye"
+        final = fact(supervisor, bot)
+        assert (final.kind, final.detail) == ("exited", f"it ended with code -{number}")
+
+
 def test_a_bot_that_closes_its_output_has_ended():
     with running(odd("closes")) as (supervisor, bot):
         assert fact(supervisor, bot).kind == "exited"
@@ -193,6 +244,9 @@ def test_a_command_that_cannot_run_is_the_bots_fault(command, tmp_path):
         assert found.kind == "not_started"
         assert found.by_bot
         assert "odd_bot" not in found.detail
+        if sys.platform != "win32":
+            # The text can reach the replay, so it is the same in every version.
+            assert found.detail in {os.strerror(errno.ENOENT), os.strerror(errno.EACCES)}
         bot.send(b"x\n")
         other.send(b"x\n")
         assert fact(supervisor, other).kind == "reply"
@@ -203,13 +257,14 @@ def test_a_command_that_cannot_run_is_the_bots_fault(command, tmp_path):
 
 @pytest.mark.parametrize("mode", ["flood", "flood_long"])
 def test_a_bot_cannot_write_without_end(mode):
+    known = children()
     with running(odd(mode)) as (supervisor, bot):
         kinds = []
         while (found := fact(supervisor, bot)).kind in {"reply", "too_long"}:
             kinds.append(found.kind)
         assert (found.kind, found.detail) == ("limit_exceeded", "it wrote too much")
         assert kinds == (["reply"] * 101 if mode == "flood" else ["too_long"])
-        assert bot.wait_gone(supervisor.now() + SOON * MS)
+        assert all_gone(supervisor, known, SOON / 1000)
 
 
 def test_a_bot_that_does_not_read_holds_nobody_up():
@@ -225,6 +280,7 @@ def test_a_bot_that_does_not_read_holds_nobody_up():
 
 
 def test_a_bot_that_answers_without_reading_is_stopped():
+    known = children()
     with running(odd("deaf")) as (supervisor, bot):
         assert fact(supervisor, bot).line == b"ready"
         assert bot.judge_unread(supervisor.now()) is None
@@ -233,7 +289,7 @@ def test_a_bot_that_answers_without_reading_is_stopped():
         found = bot.judge_unread(supervisor.now())
         assert found is not None
         assert (found.kind, found.detail) == ("limit_exceeded", "it did not read what it was sent")
-        assert bot.wait_gone(supervisor.now() + SOON * MS)
+        assert all_gone(supervisor, known, SOON / 1000)
 
 
 def test_a_long_log_is_cut():
@@ -282,6 +338,15 @@ def test_a_paused_bot_does_nothing_until_it_goes_on():
         assert fact(supervisor, bot).line == b"two"
 
 
+def test_a_pause_right_after_the_start_holds():
+    with running(odd("echo")) as (supervisor, bot):
+        bot.pause()
+        bot.send(b"x\n", asks=True)
+        assert fact(supervisor, bot, 1000).kind == "timeout"
+        bot.resume()
+        assert fact(supervisor, bot).line == b"x"
+
+
 def test_a_paused_bot_can_be_ended():
     with running(odd("echo")) as (supervisor, bot):
         bot.pause()
@@ -318,20 +383,34 @@ def test_children_end_with_the_bot(mode):
         assert ends(pid)
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no process groups")
-def test_no_signal_is_sent_to_a_bot_that_has_ended(monkeypatch):
-    sent = []
-    with running(odd("exit", 0)) as (supervisor, bot):
-        assert fact(supervisor, bot).line == b"bye"
-        assert fact(supervisor, bot).kind == "exited"
-        assert bot.wait_gone(supervisor.now() + SOON * MS)
-        # From here on, its number may belong to a program that is not a bot.
-        monkeypatch.setattr(os, "killpg", lambda *signal: sent.append(signal))
-        bot.pause()
-        bot.resume()
-        bot.end()
-        supervisor.stop(0)
-    assert sent == []
+@pytest.mark.skipif(sys.platform != "linux", reason="only tried on Linux")
+def test_a_program_that_gets_the_number_of_a_bot_is_left_alone():
+    sleep = [sys.executable, "-c", "import time; time.sleep(60)"]
+    strangers = []
+    known = children()
+    with running(odd("proper")) as (supervisor, bot):
+        [number] = children(known)
+        try:
+            # A program that has ended belongs to its group until somebody waits for it. So this one
+            # keeps the group, and another can still join it after the end of the bot.
+            strangers.append(subprocess.Popen(sleep, process_group=number))
+            bot.send(b'{"type": "end"}\n')
+            assert fact(supervisor, bot).kind == "exited"
+            assert soon(lambda: set(children(known).values()) == {"Z"})
+            strangers.append(subprocess.Popen(sleep, process_group=number))
+            stranger = strangers[1].pid
+            bot.pause()
+            assert children()[stranger] not in {"T", "Z"}
+            os.kill(stranger, signal.SIGSTOP)
+            assert soon(lambda: children()[stranger] == "T")
+            bot.resume()
+            bot.end()
+            supervisor.stop(0)
+            assert children()[stranger] == "T"
+        finally:
+            for program in strangers:
+                program.kill()
+                program.wait()
 
 
 # What a bot can see.
@@ -436,6 +515,7 @@ def test_a_copy_that_cannot_be_written_blames_nobody(tmp_path):
 
 
 def match(*modes, per_move_ms=SOON):
+    before = traces()
     supervisor = ProcessSupervisor([odd(mode) for mode in modes], LAUNCHER)
     settings = MatchSettings(
         match_id="m",
@@ -450,7 +530,7 @@ def match(*modes, per_move_ms=SOON):
     replay = read_replay(io.BytesIO(kept[0]))
     if replay.steps:
         assert play_again(replay, connect(KuhnPoker, {"hands": 3})) is None
-    assert all(bot.wait_gone(0) for bot in supervisor._bots)
+    check_nothing_left(supervisor, before)
     return report, replay
 
 
