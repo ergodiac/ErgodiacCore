@@ -157,12 +157,14 @@ impl Match {
                     copy_file = copy;
                 }
                 Err(error) => {
-                    bot.record.finish(
-                        Kind::NotStarted,
-                        now(),
-                        os_message(&error),
-                        own_fault(&error),
-                    );
+                    let mut detail = os_message(&error);
+                    let mut by_bot = own_fault(&error);
+                    if plan.group.is_some() && error.kind() == io::ErrorKind::NotFound {
+                        detail =
+                            format!("the fence needs a program that is not installed: {detail}");
+                        by_bot = false;
+                    }
+                    bot.record.finish(Kind::NotStarted, now(), detail, by_bot);
                 }
             },
             Err(message) => bot

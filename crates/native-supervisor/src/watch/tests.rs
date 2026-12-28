@@ -156,6 +156,29 @@ fn drains_before_exit_and_reports_signals_and_failed_starts() {
 }
 
 #[test]
+fn a_missing_fence_tool_is_not_the_bots_fault() {
+    let mut game = Match::new().unwrap();
+    let mut config = plan("");
+    config.command[0] = "ergodiac-nonexistent-tool".into();
+    config.group = Some("/ergodiac-test.scope".into());
+    let bot = game.start(&config).unwrap();
+    let end = fact(&game, &bot);
+    assert_eq!(end.kind, Kind::NotStarted);
+    assert!(!end.by_bot, "{end:?}");
+    assert!(
+        end.detail
+            .starts_with("the fence needs a program that is not installed: ")
+    );
+
+    config.command[0] = "/".into();
+    let bot = game.start(&config).unwrap();
+    let end = fact(&game, &bot);
+    assert_eq!(end.kind, Kind::NotStarted);
+    assert!(end.by_bot, "{end:?}");
+    assert_eq!(end.detail, "Permission denied");
+}
+
+#[test]
 fn pause_resume_and_stop_with_force() {
     let mut game = Match::new().unwrap();
     let bot = start(
