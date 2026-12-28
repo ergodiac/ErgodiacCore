@@ -1,6 +1,7 @@
 //! Pure Rust components for Ergodiac. This crate never depends on Python.
 
 mod chacha;
+pub mod ladder;
 pub mod random;
 pub mod seeds;
 
