@@ -2,8 +2,10 @@
 
 import sqlite3
 from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 from random import Random
+from typing import Any
 
 import pytest
 from made import entry, version
@@ -247,3 +249,25 @@ def test_another_database_is_not_touched(file: Path):
 
     with pytest.raises(LadderError, match="not the file of a ladder"):
         _ = opened(file)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"round": 2},
+        {"block": 2},
+        {"game": 1},
+        {"game": 77},
+        {"seats": ("a", "a")},
+        {"seats": ("a", "z")},
+        {"seats": ("a", "b", "c")},
+    ],
+)
+def test_only_a_planned_game_is_kept(file: Path, change: dict[str, Any]):
+    ladder = start(file, "ab")
+    planned = ladder.next()
+    assert planned is not None
+    with pytest.raises(LadderError, match=r"is unknown|is not planned"):
+        ladder.add(result(replace(planned, **change)))
+    assert not ladder.store.games()
+    ladder.add(result(planned))
