@@ -29,6 +29,9 @@ CREATE TABLE blocks (block INTEGER PRIMARY KEY, round INTEGER NOT NULL,
 CREATE TABLE games (number INTEGER PRIMARY KEY, block INTEGER NOT NULL REFERENCES blocks,
     game INTEGER NOT NULL, attempt INTEGER NOT NULL, match_id TEXT NOT NULL UNIQUE,
     result TEXT NOT NULL, UNIQUE (block, game, attempt)) STRICT;
+-- Games that count for nobody. They stay in the table of games, so that this can be undone.
+CREATE TABLE struck (match_id TEXT PRIMARY KEY REFERENCES games (match_id)) STRICT;
+CREATE VIEW counted AS SELECT * FROM games WHERE match_id NOT IN (SELECT match_id FROM struck);
 """
 
 
@@ -154,7 +157,7 @@ class LadderStore:
         after = self._one("SELECT fresh_after FROM entries WHERE name = ?", entry.name)
         found: list[bool] = []
         for text in self._texts(
-            "SELECT result FROM games WHERE number > ? ORDER BY number DESC", after
+            "SELECT result FROM counted WHERE number > ? ORDER BY number DESC", after
         ):
             game = GameResult.model_validate_json(text)
             found += [
@@ -236,8 +239,32 @@ class LadderStore:
             message = f"the match {game.match_id} has a result already"
             raise LadderError(message) from error
 
+    def strike(self, match_ids: Iterable[str], *, undo: bool = False) -> None:
+        """Strike out games, so that they count for nobody (3.4 of the rules).
+
+        A bot that is paused already stays so, whatever is struck.
+
+        Args:
+            match_ids: The identifiers of the matches. Those that are struck already stay so.
+            undo: Let these games count again.
+
+        Raises:
+            LadderError: If a match is unknown. Nothing is changed then.
+        """
+        with self._change():
+            for match_id in match_ids:
+                if not self._one("SELECT count(*) FROM games WHERE match_id = ?", match_id):
+                    message = f"there is no match {match_id!r} in this ladder"
+                    raise LadderError(message)
+                change = (
+                    "DELETE FROM struck WHERE match_id = ?"
+                    if undo
+                    else "INSERT OR IGNORE INTO struck VALUES (?)"
+                )
+                _ = self._db.execute(change, (match_id,))
+
     def games(self, block: int | None = None) -> tuple[GameResult, ...]:
-        """Return the games in the order of play.
+        """Return the games in the order of play, also those that are struck out.
 
         Args:
             block: Only those of this block. Without it, all of them.
@@ -246,4 +273,9 @@ class LadderStore:
             rows = self._texts("SELECT result FROM games ORDER BY number")
         else:
             rows = self._texts("SELECT result FROM games WHERE block = ? ORDER BY number", block)
+        return tuple(map(GameResult.model_validate_json, rows))
+
+    def counted(self) -> tuple[GameResult, ...]:
+        """Return the games that are not struck out, in the order of play."""
+        rows = self._texts("SELECT result FROM counted ORDER BY number")
         return tuple(map(GameResult.model_validate_json, rows))

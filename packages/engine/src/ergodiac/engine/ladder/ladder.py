@@ -109,5 +109,5 @@ class Ladder:
         self.store.put_entry(entry.model_copy(update={"paused": False}), fresh=True)
 
     def leaderboard(self) -> tuple[Line, ...]:
-        """Compute the leaderboard from all the results."""
-        return leaderboard(self.store.entries(), self.store.games(), self.rules)
+        """Compute the leaderboard from all the results that count."""
+        return leaderboard(self.store.entries(), self.store.counted(), self.rules)
