@@ -40,7 +40,7 @@ The Python version of the left column stays. Windows and macOS use only that.
 - **A plan and a starter.** `Launcher.launch` does two things today: it decides how a bot is started, and it
   starts it. These come apart. A launcher makes a *plan*, which is plain data: the command, the environment, the
   folder, and what to hand over in files without a name. A *starter* carries it out, in Python or in Rust. The
-  trial of the fence uses the same starter as the match. Otherwise it would say nothing about the match.
+  trial of the fence uses the same supervisor as the match. Otherwise it would say nothing about the match.
 - **`Launched.process` goes.** It is a `subprocess.Popen`, which Rust cannot give. The supervisor reports the
   same as facts. This and the new form of `Launcher` are the changes to the library's public interface.
 - **Which version runs.** The Rust version is used where `ergodiac-native` is installed. The environment

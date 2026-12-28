@@ -2,21 +2,27 @@
 
 import json
 import os
+import pickle
 import secrets
 import shutil
 import socket
 import subprocess
-import threading
+import sys
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Generator, Iterable
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from platform import machine
-from tempfile import TemporaryDirectory
+from selectors import EVENT_READ, DefaultSelector
+from tempfile import TemporaryDirectory, TemporaryFile
 from typing import IO, cast, final
 
-from ergodiac.engine.supervisor.launch import BotProgram, Launched, Limits, Protections
+from ergodiac.engine.supervisor.facts import Bot, Fact, FactKind, Supervisor
+from ergodiac.engine.supervisor.launch import BotProgram, Endable, Launcher, Limits, Protections
+from ergodiac.engine.supervisor.plan import Plan
 from ergodiac.engine.supervisor.probe import Told
+from ergodiac.engine.supervisor.process import ProcessSupervisor
 from ergodiac.engine.supervisor.seccomp import CALLS
 
 __all__ = ["try_out"]
@@ -27,24 +33,52 @@ _PROCESSES = 8
 _LIMITS = Limits(memory_bytes=_MEMORY, processes=_PROCESSES)
 
 type _Answer = dict[str, object]
-type _Launch = Callable[[BotProgram, Limits, int], Launched]
 type _Problems = dict[str, str]
 
 
-def _close(launched: Launched) -> None:
-    launched.end()
-    process = launched.process
-    for pipe in (process.stdin, process.stdout, process.stderr):
-        if pipe is not None:
-            pipe.close()
-    _ = process.wait()
-    launched.close()
+@contextmanager
+def _run(
+    program: BotProgram, launcher: Launcher, limits: Limits
+) -> Generator[tuple[Supervisor, Bot]]:
+    supervisor: Supervisor = ProcessSupervisor([program], launcher, limits)
+    try:
+        [bot] = supervisor.start()
+        yield supervisor, bot
+    finally:
+        _ = supervisor.stop(0)
+
+
+def _fact(supervisor: Supervisor, bot: Bot, wanted: FactKind, seconds: float) -> Fact:
+    until = supervisor.now() + int(seconds * 10**9)
+    while True:
+        seen = supervisor.changes()
+        found = bot.poll(until)
+        if found is not None:
+            if found.kind in ("not_started", "supervisor_failed"):
+                raise OSError(found.detail)
+            if found.kind == wanted or found.kind not in ("reply", "too_long"):
+                return found
+            continue
+        if supervisor.now() >= until:
+            return Fact("timeout", until, detail="the fence took too long")
+        supervisor.wait(seen, until)
+
+
+def _log(bot: Bot) -> str:
+    return bot.take_log().decode(errors="replace").strip()[-500:]
+
+
+def _reply(supervisor: Supervisor, bot: Bot, seconds: float) -> bytes:
+    found = _fact(supervisor, bot, "reply", seconds)
+    if found.kind == "reply":
+        return found.line
+    raise OSError(_log(bot) or found.detail or "the fence gave no answer")
 
 
 @final
 class _Trial:
-    def __init__(self, launch: _Launch, variables: Iterable[str], folder: Path) -> None:
-        self._launch = launch
+    def __init__(self, launcher: Launcher, variables: Iterable[str], folder: Path) -> None:
+        self._launcher = launcher
         self._variables = {*variables, "PWD", "LC_CTYPE"}
         self._folder = folder / "bot"
         self._folder.mkdir()
@@ -52,21 +86,13 @@ class _Trial:
         self._secret = folder / "secret"
         _ = self._secret.write_text("a seed")
 
-    def _start(self, attempt: str, told: object = None) -> Launched:
+    def _program(self, attempt: str, told: object = None) -> BotProgram:
         command = ("python", "probe.py", attempt, json.dumps(told))
-        return self._launch(BotProgram(command=command, folder=self._folder), _LIMITS, 0)
+        return BotProgram(command=command, folder=self._folder)
 
-    def _ask(self, attempt: str, told: object = None) -> tuple[_Answer | None, str | None, str]:
-        """Return the probe's answer, the limit that it broke, and its complaints."""
-        launched = self._start(attempt, told)
-        try:
-            output, log = launched.process.communicate(timeout=_SECONDS)
-            launched.end()
-            limit = launched.broken_limit()
-        finally:
-            _close(launched)
-        answer = cast("_Answer", json.loads(output)) if output.strip() else None
-        return answer, limit, log.decode(errors="replace").strip()[-500:]
+    def _ask(self, attempt: str, told: object) -> _Answer:
+        with _run(self._program(attempt, told), self._launcher, _LIMITS) as (supervisor, bot):
+            return cast("_Answer", json.loads(_reply(supervisor, bot, _SECONDS)))
 
     # Each of these returns the protections that do not hold.
 
@@ -80,7 +106,7 @@ class _Trial:
         ):
             unix.bind("\0" + name)
             unix.listen()
-            answer, _, log = self._ask(
+            answer = self._ask(
                 "look",
                 Told(
                     paths=[str(path) for path in paths],
@@ -90,8 +116,6 @@ class _Trial:
                     name=name,
                 ),
             )
-        if answer is None:
-            raise OSError(log or "the fence gave no answer")
         extra = {*cast("list[str]", answer["environment"])} - self._variables
         checks: dict[str, tuple[tuple[str, object], ...]] = {
             "files_hidden": (
@@ -122,57 +146,105 @@ class _Trial:
         }
 
     def eat(self) -> _Problems:
-        _, limit, log = self._ask("eat", 2 * _MEMORY)
-        return {} if limit else {"memory": f"the limit on memory did not hold. {log}"}
+        with _run(self._program("eat", 2 * _MEMORY), self._launcher, _LIMITS) as (supervisor, bot):
+            found = _fact(supervisor, bot, "limit_exceeded", _SECONDS)
+            if found.kind == "limit_exceeded":
+                return {}
+            return {"memory": f"the limit on memory did not hold. {_log(bot)}".strip()}
 
     def fork(self) -> _Problems:
-        answer, _, log = self._ask("fork", _PROCESSES + 5)
+        answer = self._ask("fork", _PROCESSES + 5)
         # The probe counts as well.
-        if answer is not None and answer["started"] == _PROCESSES - 1:
+        if answer["started"] == _PROCESSES - 1:
             return {}
-        return {"processes": f"the limit on processes did not hold: {answer} {log}".strip()}
+        return {"processes": f"the limit on processes did not hold: {answer}"}
 
     def leave(self) -> _Problems:
-        launched = self._start("leave")
-        try:
-            _ = launched.process.wait(_SECONDS)
-            launched.end()
-            return (
-                {} if _soon(lambda: launched.cpu_ns() is None) else {"children_end": "one stayed"}
-            )
-        finally:
-            _close(launched)
+        with _run(self._program("leave"), self._launcher, _LIMITS) as (supervisor, bot):
+            found = _fact(supervisor, bot, "exited", _SECONDS)
+            if found.kind != "exited":
+                raise OSError(_log(bot) or found.detail or "the probe did not exit")
+            return {} if _soon(lambda: bot.cpu_ns is None) else {"children_end": "one stayed"}
 
     def stay(self) -> _Problems:
-        """End the thread that started a bot, which is the same as if the runner were killed."""
-        started: list[Launched] = []
-
-        def start() -> None:
-            try:
-                launched = self._start("stay")
-            except OSError:
-                return
-            started.append(launched)
-            # When the bot has written something, the fence is complete.
-            _ = cast("IO[bytes]", launched.process.stdout).readline()
-
-        thread = threading.Thread(target=start)
-        thread.start()
-        thread.join()
-        if not started:
-            return {}  # Every other attempt says why.
-        [launched] = started
+        """Kill a runner as soon as its bot is ready, then look for its control group."""
+        program = self._program("stay")
+        plan = self._launcher.plan(program, _LIMITS, 0)
+        if plan.group is None:
+            raise OSError("the fence needs a control group")
+        group = Path(plan.group)
         try:
-            _ = launched.process.wait(_SECONDS)
-        except subprocess.TimeoutExpired:
-            pass
-        else:
-            # Outside is only a process of `bwrap`. Those inside must be gone as well.
-            if _soon(lambda: launched.cpu_ns() is None):
+            _kill_runner(pickle.dumps((plan, program, _LIMITS, _SECONDS)))
+            if _soon(lambda: not group.exists()):
                 return {}
+            return {"ends_with_runner": "a bot went on without its runner"}
         finally:
-            _close(launched)
-        return {"ends_with_runner": "a bot went on without its runner"}
+            # A runner that failed before saying it was ready may also have left a bot.
+            with suppress(FileNotFoundError):
+                _ = (group / "cgroup.kill").write_bytes(b"1")
+
+
+@final
+class _Planned:
+    """Give the runner the plan that was made for it."""
+
+    name = "fence"
+    cores = 1
+    protections = Protections()
+
+    def __init__(self, plan: Plan) -> None:
+        self._plan = plan
+
+    def plan(self, program: BotProgram, limits: Limits, seat: int) -> Plan:
+        del program, limits, seat
+        return self._plan
+
+    def started(self, bot: Endable | None) -> None:
+        del bot
+
+
+def _runner() -> None:
+    plan, program, limits, seconds = cast(
+        "tuple[Plan, BotProgram, Limits, float]",
+        pickle.load(sys.stdin.buffer),  # noqa: S301  # reason: the plan comes from our own parent process
+    )
+    with _run(program, _Planned(plan), limits) as (supervisor, bot):
+        _ = _reply(supervisor, bot, seconds)
+        _ = sys.stdout.buffer.write(b"ready\n")
+        _ = sys.stdout.buffer.flush()
+        _ = sys.stdin.buffer.read()
+
+
+def _kill_runner(data: bytes) -> None:
+    name = _runner.__name__
+    code = f"from ergodiac.engine.supervisor.trial import {name}; {name}()"
+    path = os.pathsep.join(str(Path(entry).absolute()) for entry in sys.path)
+    sender, reader = socket.socketpair()
+    with sender, reader, TemporaryFile() as log:
+        runner = subprocess.Popen(  # noqa: S603  # reason: it runs this module in the same Python
+            [sys.executable, "-c", code],
+            stdin=reader.fileno(),
+            stdout=subprocess.PIPE,
+            stderr=log,
+            env={**os.environ, "PYTHONPATH": path},
+        )
+        reader.close()
+        until = time.monotonic() + _SECONDS
+        ready = False
+        with cast("IO[bytes]", runner.stdout) as output, DefaultSelector() as selector:
+            try:
+                _ = selector.register(output, EVENT_READ)
+                sender.settimeout(_SECONDS)
+                with suppress(OSError):  # A runner that stopped early may have written a reason.
+                    sender.sendall(data)
+                    readable = selector.select(max(0, until - time.monotonic()))
+                    ready = bool(readable) and os.read(output.fileno(), 6) == b"ready\n"
+            finally:
+                runner.kill()
+                _ = runner.wait(timeout=_SECONDS)
+        if not ready:
+            _ = log.seek(0)
+            raise OSError(log.read().decode(errors="replace").strip() or "the runner was not ready")
 
 
 def _soon(condition: Callable[[], bool]) -> bool:
@@ -182,11 +254,11 @@ def _soon(condition: Callable[[], bool]) -> bool:
     return holds
 
 
-def try_out(launch: _Launch, variables: Iterable[str]) -> dict[str, str]:
+def try_out(launcher: Launcher, variables: Iterable[str]) -> dict[str, str]:
     """Start programs that try to get out of the fence.
 
     Args:
-        launch: Starts a bot behind the fence.
+        launcher: Plans how to start a bot behind the fence.
         variables: The names in the environment that a bot is meant to have.
 
     Returns:
@@ -194,7 +266,7 @@ def try_out(launch: _Launch, variables: Iterable[str]) -> dict[str, str]:
     """
     everything = Protections().missing()
     with TemporaryDirectory(prefix="ergodiac-") as folder:
-        trial = _Trial(launch, variables, Path(folder))
+        trial = _Trial(launcher, variables, Path(folder))
         attempts = (trial.look, trial.eat, trial.fork, trial.leave, trial.stay)
         problems: _Problems = {}
         with ThreadPoolExecutor(len(attempts)) as pool:
