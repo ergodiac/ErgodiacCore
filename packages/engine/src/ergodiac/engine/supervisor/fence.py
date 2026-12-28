@@ -12,11 +12,12 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import suppress
 from functools import cached_property
+from importlib import import_module
 from pathlib import Path
-from typing import Final, final
+from typing import Final, cast, final
 
 from ergodiac.engine.supervisor.launch import (
     PYTHON_NAMES,
@@ -30,7 +31,6 @@ from ergodiac.engine.supervisor.launch import (
 )
 from ergodiac.engine.supervisor.plan import Plan
 from ergodiac.engine.supervisor.seccomp import make_filter
-from ergodiac.engine.supervisor.trial import try_out
 
 __all__ = ["Fence", "FenceError", "python_folders"]
 
@@ -291,10 +291,11 @@ class Fence:
     @cached_property
     def problems(self) -> dict[str, str]:
         """Which protections do not hold, each with the reason."""
+        # The trial uses the supervisor, whose starter imports the fence.
+        trial = import_module("ergodiac.engine.supervisor.trial")
+        try_out = cast("Callable[[Fence, Iterable[str]], dict[str, str]]", trial.try_out)
         self._sweep()
-        return try_out(
-            lambda program, limits, seat: start_fenced(self.plan(program, limits, seat)), _VARIABLES
-        )
+        return try_out(self, _VARIABLES)
 
     @property
     def protections(self) -> Protections:

@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from outside import check_nothing_left, traces
@@ -520,6 +521,48 @@ def test_a_filter_that_allows_leases_is_noticed(monkeypatch):
 def test_a_missing_limit_is_noticed(monkeypatch):
     monkeypatch.setattr("ergodiac.engine.supervisor.trial._LIMITS", Limits())
     assert set(Fence().problems) == {"memory", "processes"}
+
+
+@fenced
+def test_a_trial_runner_that_cannot_start_means_nothing_holds(monkeypatch, tmp_path):
+    runner = tmp_path / "runner"
+    runner.write_text("#!/bin/sh\nprintf 'the runner could not start\\n' >&2\nexit 1\n")
+    runner.chmod(0o700)
+    python = SimpleNamespace(executable=str(runner), path=sys.path)
+    monkeypatch.setattr("ergodiac.engine.supervisor.trial.sys", python)
+    before = traces()
+    problems = Fence().problems
+    assert problems == dict.fromkeys(Protections().missing(), "the runner could not start")
+    assert not units().strip()
+    check_nothing_left(None, before)
+
+
+@fenced
+def test_the_trial_ends_a_bot_that_outlives_its_runner(monkeypatch):
+    original = Fence.plan
+    groups = []
+
+    def plan(self, program, limits, seat):
+        planned = original(self, program, limits, seat)
+        if program.command[2] == "stay":
+            assert planned.group is not None
+            groups.append(Path(planned.group))
+        return planned
+
+    monkeypatch.setattr(Fence, "plan", plan)
+    monkeypatch.setattr(Fence, "_options", without("--die-with-parent"))
+    monkeypatch.setattr("ergodiac.engine.supervisor.trial._SECONDS", 3)
+    try:
+        assert "ends_with_runner" in Fence().problems
+        [group] = groups
+        until = time.monotonic() + SOON / 1000
+        while group.exists() and time.monotonic() < until:
+            time.sleep(0.01)
+        assert not group.exists()
+    finally:
+        for group in groups:
+            if (kill := group / "cgroup.kill").exists():
+                kill.write_bytes(b"1")
 
 
 @fenced
