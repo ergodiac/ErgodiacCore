@@ -1,5 +1,6 @@
 """The fence on Linux. Each protection must hold, and the trial must notice one that does not."""
 
+import errno
 import json
 import os
 import re
@@ -7,11 +8,12 @@ import struct
 import subprocess
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from outside import check_nothing_left, traces
+from outside import check_nothing_left, children, traces
 from scripted import MS
 from test_supervisor import SOON, fact, odd
 
@@ -174,6 +176,60 @@ def test_pausing_leaves_no_file_open(fence):
         assert fact(supervisor, bot).kind == "exited"
         bot.pause()  # The group is gone, and this does nothing.
         bot.resume()
+
+
+@pytest.fixture
+def fence_waiting_to_start(fence, monkeypatch):
+    original = Fence.plan
+    # Take one byte before starting systemd-run, in the same process as the launcher.
+    gate = "import os, sys; os.read(0, 1); os.execvp(sys.argv[1], sys.argv[1:])"
+
+    def plan(self, program, limits, seat):
+        planned = original(self, program, limits, seat)
+        return replace(planned, command=(sys.executable, "-c", gate, *planned.command))
+
+    monkeypatch.setattr(Fence, "plan", plan)
+    return fence
+
+
+@fenced
+@pytest.mark.parametrize("next_step", ["resume", "end", "stop"])
+def test_pause_before_the_scope_exists(fence_waiting_to_start, next_step):
+    known = children()
+    with Running(fence_waiting_to_start, odd("echo")) as (supervisor, bot):
+        bot.pause()
+        until = time.monotonic() + SOON / 1000
+        while list(children(known).values()) != ["T"]:
+            assert time.monotonic() < until, "the launcher did not stop"
+            time.sleep(0.01)
+        assert not units()
+        if next_step == "resume":
+            bot.resume()
+            assert not units()  # The launcher is still waiting for the gate byte.
+            bot.send(b"!x\n", asks=True)
+            assert fact(supervisor, bot).line == b"x"
+        elif next_step == "end":
+            bot.end()
+            assert fact(supervisor, bot).kind == "exited"
+        else:
+            bot.send(b"!")
+            assert supervisor.stop(SOON) == [False]
+    until = time.monotonic() + SOON / 1000
+    while units() and time.monotonic() < until:
+        time.sleep(0.02)
+    assert not units()
+
+
+@fenced
+def test_a_failed_pidfd_open_leaves_nothing(fence_waiting_to_start, monkeypatch):
+    def no_pidfd(*_):
+        raise OSError(errno.EMFILE, "no more file descriptors")
+
+    monkeypatch.setattr(os, "pidfd_open", no_pidfd)
+    with Running(fence_waiting_to_start, odd("echo")) as (supervisor, bot):
+        found = fact(supervisor, bot)
+        assert (found.kind, found.detail) == ("not_started", "no more file descriptors")
+    assert not units()
 
 
 @fenced

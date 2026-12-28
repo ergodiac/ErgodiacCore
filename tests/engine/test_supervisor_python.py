@@ -6,6 +6,7 @@ the Python version, and say nothing about another one.
 
 import os
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -54,6 +55,33 @@ def test_the_switch_that_pauses_a_bot_stays_open(fence):
         launched.resume()
     launched.pause()
     assert switches() == []
+
+
+@fenced
+def test_a_bot_can_be_ended_from_inside_a_pause(fence, monkeypatch):
+    """A signal handler does this, because it runs in the middle of what the main thread does."""
+    write = os.pwrite
+
+    def interrupted(*arguments):
+        monkeypatch.setattr(os, "pwrite", write)
+        written = write(*arguments)
+        bot.end()
+        return written
+
+    with Running(fence, odd("echo")) as (supervisor, bot):
+        bot.send(b"x\n", asks=True)
+        assert fact(supervisor, bot).line == b"x"
+        launched = bot._launched
+        assert launched is not None
+        monkeypatch.setattr(os, "pwrite", interrupted)
+        pausing = threading.Thread(target=launched.pause, daemon=True)
+        pausing.start()
+        pausing.join(SOON / 1000)
+        if pausing.is_alive():
+            # Otherwise the test could not even stop the bot.
+            monkeypatch.setattr(launched, "_lock", threading.RLock())
+            pytest.fail("the pause and the end wait for each other")
+        assert fact(supervisor, bot).kind == "exited"
 
 
 def test_only_the_group_of_a_bot_is_ever_written_to():
