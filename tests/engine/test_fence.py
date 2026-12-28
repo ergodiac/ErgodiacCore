@@ -236,6 +236,14 @@ def test_a_missing_program_is_the_bots_fault(fence, command):
 
 
 @fenced
+def test_a_command_arrives_as_it_was_written(fence):
+    words = ["$$", "$PATH", "${XDG_RUNTIME_DIR}", "a$b", "%n"]
+    code = "import json, sys; print(json.dumps(sys.argv[1:]))"
+    with Running(fence, BotProgram(("python", "-c", code, *words), HERE)) as (supervisor, bot):
+        assert json.loads(fact(supervisor, bot).line) == words
+
+
+@fenced
 def test_a_broken_fence_is_not_the_bots_fault(tmp_path):
     broken = Fence(shown={"/data": tmp_path / "missing"})
     with Running(broken, odd("echo")) as (supervisor, bot):
