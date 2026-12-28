@@ -133,6 +133,30 @@ def test_a_paused_bot_can_be_ended(fence):
 
 
 @fenced
+def test_pausing_leaves_no_file_open(fence):
+    def switches():
+        links = [file.readlink() for file in Path("/proc/self/fd").iterdir() if file.is_symlink()]
+        return [link for link in links if link.name == "cgroup.freeze"]
+
+    with Running(fence, odd("echo")) as (supervisor, bot):
+        for number in range(20):
+            line = b"%d" % number
+            bot.pause()
+            bot.send(line + b"\n", asks=True)
+            bot.resume()
+            assert fact(supervisor, bot).line == line
+        assert len(switches()) == 1
+        bot.end()
+        assert fact(supervisor, bot).kind == "exited"
+        launched = bot._launched
+        assert launched is not None
+        launched.pause()  # The group is gone, and this does nothing.
+        launched.resume()
+    launched.pause()
+    assert switches() == []
+
+
+@fenced
 def test_the_exit_code_comes_through(fence):
     with Running(fence, odd("exit", 3)) as (supervisor, bot):
         assert fact(supervisor, bot).line == b"bye"
