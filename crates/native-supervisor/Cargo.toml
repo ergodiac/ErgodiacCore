@@ -1,6 +1,6 @@
 [package]
 name = "ergodiac-native-supervisor"
-description = "How Ergodiac runs bots: lines and limits."
+description = "How Ergodiac runs bots: lines, limits and facts."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
