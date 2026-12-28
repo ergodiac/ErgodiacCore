@@ -623,6 +623,15 @@ def test_a_trial_runner_that_cannot_start_means_nothing_holds(monkeypatch, tmp_p
 
 
 @fenced
+def test_a_missing_control_group_means_nothing_holds(monkeypatch, tmp_path):
+    monkeypatch.setattr(Fence, "_slice", property(lambda _: tmp_path / "missing"))
+    problems = Fence().problems
+    assert problems == dict.fromkeys(
+        Protections().missing(), "the bot's control group is missing while it is running"
+    )
+
+
+@fenced
 def test_the_trial_ends_a_bot_that_outlives_its_runner(monkeypatch):
     original = Fence.plan
     groups = []

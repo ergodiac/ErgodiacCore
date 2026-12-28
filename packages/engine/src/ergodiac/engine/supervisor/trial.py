@@ -174,7 +174,7 @@ class _Trial:
             raise OSError("the fence needs a control group")
         group = Path(plan.group)
         try:
-            _kill_runner(pickle.dumps((plan, program, _LIMITS, _SECONDS)))
+            _kill_runner(pickle.dumps((plan, program, _LIMITS, _SECONDS)), group)
             if _soon(lambda: not group.exists()):
                 return {}
             return {"ends_with_runner": "a bot went on without its runner"}
@@ -215,7 +215,7 @@ def _runner() -> None:
         _ = sys.stdin.buffer.read()
 
 
-def _kill_runner(data: bytes) -> None:
+def _kill_runner(data: bytes, group: Path) -> None:
     name = _runner.__name__
     code = f"from ergodiac.engine.supervisor.trial import {name}; {name}()"
     path = os.pathsep.join(str(Path(entry).absolute()) for entry in sys.path)
@@ -239,6 +239,8 @@ def _kill_runner(data: bytes) -> None:
                     sender.sendall(data)
                     readable = selector.select(max(0, until - time.monotonic()))
                     ready = bool(readable) and os.read(output.fileno(), 6) == b"ready\n"
+                if ready and not group.exists():
+                    raise OSError("the bot's control group is missing while it is running")
             finally:
                 runner.kill()
                 _ = runner.wait(timeout=_SECONDS)
