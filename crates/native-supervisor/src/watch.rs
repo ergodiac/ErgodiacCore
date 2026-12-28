@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::io;
 use std::os::fd::OwnedFd;
 use std::path::Path;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -23,6 +23,10 @@ use systemd::Fenced;
 #[cfg(test)]
 mod tests;
 
+// Signals sent 20 ms apart should reach Python in order. CPython runs simultaneous pending
+// handlers in order of signal number.
+const SIGNAL_CHECK_INTERVAL: Duration = Duration::from_millis(10);
+
 /// The programs of one match. Start them from a thread that lives as long as the match.
 /// The fence ends the bot when that thread exits.
 #[derive(Debug)]
@@ -30,7 +34,20 @@ pub struct Match {
     shared: Arc<Shared>,
     watcher: Option<JoinHandle<()>>,
     writer: Option<JoinHandle<()>>,
-    forced: Vec<bool>,
+    forced: Arc<OnceLock<Vec<bool>>>,
+}
+
+/// Read the clock and wait for changes independently of the match's starter.
+#[derive(Clone, Debug)]
+pub struct Monitor(Arc<Shared>);
+
+/// The threads and state needed to finish stopping a match.
+#[derive(Debug)]
+pub struct Stopping {
+    shared: Arc<Shared>,
+    watcher: JoinHandle<()>,
+    writer: Option<JoinHandle<()>>,
+    forced: Arc<OnceLock<Vec<bool>>>,
 }
 
 /// The match loop's handle to one bot.
@@ -41,11 +58,13 @@ pub struct Bot {
     group: Option<std::path::PathBuf>,
     /// The time just before the program was started.
     pub started: i64,
+    /// Whether the program started.
+    pub launched: bool,
 }
 
 #[derive(Debug)]
 struct Shared {
-    wake: Arc<OwnedFd>,
+    wake: Weak<OwnedFd>,
     changed: Condvar,
     state: Mutex<State>,
     #[cfg(test)]
@@ -83,8 +102,9 @@ impl Match {
     /// # Errors
     /// Returns an error if the wake file or thread could not be made.
     pub fn new() -> io::Result<Self> {
+        let wake = Arc::new(eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK)?);
         let shared = Arc::new(Shared {
-            wake: Arc::new(eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK)?),
+            wake: Arc::downgrade(&wake),
             changed: Condvar::new(),
             state: Mutex::default(),
             #[cfg(test)]
@@ -93,12 +113,12 @@ impl Match {
             panic_watcher: std::sync::atomic::AtomicBool::new(false),
         });
         let watching = Arc::clone(&shared);
-        let watcher = thread::Builder::new().spawn(move || poll::watch(&watching))?;
+        let watcher = thread::Builder::new().spawn(move || poll::watch(&watching, &wake))?;
         Ok(Self {
             shared,
             watcher: Some(watcher),
             writer: None,
-            forced: Vec::new(),
+            forced: Arc::default(),
         })
     }
 
@@ -188,6 +208,7 @@ impl Match {
         }
         let group = bot.fenced.as_ref().and_then(|_| plan.group.clone());
         self.shared.notify(&mut state, bot.record.fact_count());
+        let launched = bot.exit.is_some();
         state.bots.push(bot);
         self.shared.wake();
         Ok(Bot {
@@ -195,6 +216,7 @@ impl Match {
             seat,
             group,
             started,
+            launched,
         })
     }
 
@@ -208,6 +230,69 @@ impl Match {
         Ok(file)
     }
 
+    /// Keep a handle for reading the clock and waiting for changes.
+    pub fn monitor(&self) -> Monitor {
+        Monitor(Arc::clone(&self.shared))
+    }
+
+    /// The time on `CLOCK_MONOTONIC`, in nanoseconds.
+    pub fn now(&self) -> i64 {
+        self.monitor().now()
+    }
+
+    /// A number that changes with every new fact and when a bot starts ending.
+    pub fn changes(&self) -> u64 {
+        self.monitor().changes()
+    }
+
+    /// Wait until the count changes or the deadline comes.
+    pub fn wait(&self, seen: u64, until: i64) {
+        self.monitor().wait(seen, until);
+    }
+
+    /// Close input after the queued bytes, then stop the remaining bots after a shared grace.
+    /// Return which bots were still running at the end of the grace.
+    pub fn stop(&mut self, grace: Duration) -> &[bool] {
+        if let Some(stopping) = self.begin_stop(|_| {}) {
+            stopping.finish(grace, || {});
+        }
+        self.stopped().unwrap_or_default()
+    }
+
+    /// Resume the bots and arrange to close their input after the queued bytes.
+    /// Report any error while resuming a bot.
+    pub fn begin_stop(&mut self, mut resume_failed: impl FnMut(io::Error)) -> Option<Stopping> {
+        let watcher = self.watcher.take()?;
+        let seats = self.shared.lock().bots.len();
+        for seat in 0..seats {
+            if let Err(error) = self
+                .shared
+                .control(seat, |program| program.map_or(Ok(()), Program::resume))
+            {
+                resume_failed(error);
+            }
+        }
+        {
+            let mut state = self.shared.lock();
+            state.closing = true;
+            state.copies = None;
+        }
+        self.shared.wake();
+        Some(Stopping {
+            shared: Arc::clone(&self.shared),
+            watcher,
+            writer: self.writer.take(),
+            forced: Arc::clone(&self.forced),
+        })
+    }
+
+    /// Which bots were forced to end, once stopping is complete.
+    pub fn stopped(&self) -> Option<&[bool]> {
+        self.forced.get().map(Vec::as_slice)
+    }
+}
+
+impl Monitor {
     /// The time on `CLOCK_MONOTONIC`, in nanoseconds.
     pub fn now(&self) -> i64 {
         now()
@@ -215,70 +300,70 @@ impl Match {
 
     /// A number that changes with every new fact and when a bot starts ending.
     pub fn changes(&self) -> u64 {
-        self.shared.lock().changes
+        self.0.lock().changes
     }
 
     /// Wait until the count changes or the deadline comes.
     pub fn wait(&self, seen: u64, until: i64) {
-        self.shared.wait_until(until, |state| state.changes == seen);
+        self.0.wait_until(until, |state| state.changes == seen);
     }
 
-    /// Close input after the queued bytes, then stop the remaining bots after a shared grace.
-    /// Return which bots were still running at the end of the grace.
-    pub fn stop(&mut self, grace: Duration) -> &[bool] {
-        if let Some(watcher) = self.watcher.take() {
-            let seats = self.shared.lock().bots.len();
-            for seat in 0..seats {
-                let _ = self
-                    .shared
-                    .control(seat, |program| program.map_or(Ok(()), Program::resume));
-            }
-            {
-                let mut state = self.shared.lock();
-                state.closing = true;
-                state.copies = None;
-            }
-            self.shared.wake();
-            self.shared
-                .wait_until(after(grace), |state| state.bots.iter().any(Watched::live));
+    /// Wait through one interval for checking signals. Say whether the wait is over.
+    pub fn wait_slice(&self, seen: u64, until: i64) -> bool {
+        self.wait(seen, slice(until));
+        self.changes() != seen || self.now() >= until
+    }
+}
+
+impl Stopping {
+    /// Finish stopping, calling `check` at least every 10 ms while waiting.
+    /// The callback runs without a lock, and may end a bot.
+    pub fn finish(self, grace: Duration, mut check: impl FnMut()) {
+        let until = after(grace);
+        let live = |state: &State| state.bots.iter().any(Watched::live);
+        while live(&self.shared.lock()) && now() < until {
+            self.shared.wait_until(slice(until), live);
+            check();
+        }
+        let forced = {
             let mut state = self.shared.lock();
-            self.forced = state.bots.iter().map(poll::still_running).collect();
-            for (bot, forced) in state.bots.iter_mut().zip(&self.forced) {
+            let forced: Vec<_> = state.bots.iter().map(poll::still_running).collect();
+            for (bot, forced) in state.bots.iter_mut().zip(&forced) {
                 if *forced {
-                    bot.end(&self.shared.wake);
+                    bot.end(&self.shared);
                 }
             }
-            drop(state);
-            self.shared.wake();
-            // The fence can spend three seconds each on the reason and on forgetting a failed
-            // scope, then half a second waiting for the launcher to end.
-            let until = after(Duration::from_secs(7));
-            if let Some(writer) = self.writer.take() {
-                join_until(writer, after(Duration::from_secs(5)));
-                let mut state = self.shared.lock();
-                let changed = state
-                    .bots
-                    .iter_mut()
-                    .filter(|bot| bot.copy_pending())
-                    .map(|bot| copies::failed(bot, &self.shared, copies::STALLED))
-                    .sum();
-                self.shared.notify(&mut state, changed);
-                drop(state);
-                self.shared.wake();
-            }
-            join_until(watcher, until);
-            let helpers: Vec<_> = self
-                .shared
-                .lock()
+            forced
+        };
+        self.shared.wake();
+        // The fence can spend three seconds each on the reason and on forgetting a failed
+        // scope, then half a second waiting for the launcher to end.
+        let until = after(Duration::from_secs(7));
+        if let Some(writer) = self.writer {
+            join_until(writer, after(Duration::from_secs(5)), &mut check);
+            let mut state = self.shared.lock();
+            let changed = state
                 .bots
                 .iter_mut()
-                .filter_map(|bot| bot.fenced.as_mut()?.helper.take())
-                .collect();
-            for helper in helpers {
-                join_until(helper, until);
-            }
+                .filter(|bot| bot.copy_pending())
+                .map(|bot| copies::failed(bot, &self.shared, copies::STALLED))
+                .sum();
+            self.shared.notify(&mut state, changed);
+            drop(state);
+            self.shared.wake();
         }
-        &self.forced
+        join_until(self.watcher, until, &mut check);
+        let helpers: Vec<_> = self
+            .shared
+            .lock()
+            .bots
+            .iter_mut()
+            .filter_map(|bot| bot.fenced.as_mut()?.helper.take())
+            .collect();
+        for helper in helpers {
+            join_until(helper, until, &mut check);
+        }
+        let _ = self.forced.set(forced);
     }
 }
 
@@ -342,7 +427,7 @@ impl Bot {
         let before = bot.record.fact_count();
         let fact = check(&mut bot.record);
         if bot.record.fact_count() > before {
-            bot.end(&self.shared.wake);
+            bot.end(&self.shared);
             self.shared.notify(&mut state, 1);
         }
         fact
@@ -371,7 +456,7 @@ impl Bot {
 
     /// End the bot and its children.
     pub fn end(&self) {
-        self.shared.lock().bots[self.seat].end(&self.shared.wake);
+        self.shared.lock().bots[self.seat].end(&self.shared);
     }
 
     /// Processor time in nanoseconds, if the system reports it.
@@ -398,7 +483,9 @@ impl Shared {
     }
 
     fn wake(&self) {
-        wake(&self.wake);
+        if let Some(fd) = self.wake.upgrade() {
+            wake(&fd);
+        }
     }
 
     fn control<T>(&self, seat: usize, operation: impl FnOnce(Option<&mut Program>) -> T) -> T {
@@ -438,12 +525,14 @@ impl Watched {
         self.program.is_some() || self.fenced.as_ref().is_some_and(|fenced| !fenced.finished)
     }
 
-    fn end(&mut self, wake: &Arc<OwnedFd>) {
+    fn end(&mut self, shared: &Shared) {
         if let Some(program) = &mut self.program {
             program.end();
         }
-        if let Some(fenced) = &mut self.fenced {
-            fenced.end(wake, self.exit.as_deref());
+        if let Some(fenced) = &mut self.fenced
+            && let Some(wake) = shared.wake.upgrade()
+        {
+            fenced.end(&wake, self.exit.as_deref());
         }
     }
 
@@ -511,13 +600,24 @@ fn remaining(until: i64) -> Duration {
     Duration::from_nanos(until.saturating_sub(now()).try_into().unwrap_or(0))
 }
 
-fn join_until(thread: JoinHandle<()>, until: i64) {
+fn slice(until: i64) -> i64 {
+    until.min(after(SIGNAL_CHECK_INTERVAL))
+}
+
+fn join_until(thread: JoinHandle<()>, until: i64, check: &mut impl FnMut()) {
     while !thread.is_finished() {
-        let left = remaining(until);
-        if left.is_zero() {
+        let next = slice(until);
+        loop {
+            let left = remaining(next);
+            if left.is_zero() || thread.is_finished() {
+                break;
+            }
+            thread::sleep(left.min(Duration::from_millis(1)));
+        }
+        check();
+        if now() >= until && !thread.is_finished() {
             return;
         }
-        std::thread::sleep(left.min(Duration::from_millis(1)));
     }
     let _ = thread.join();
 }

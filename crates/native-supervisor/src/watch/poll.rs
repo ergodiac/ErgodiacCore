@@ -1,3 +1,4 @@
+use std::os::fd::OwnedFd;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use rustix::event::{PollFd, PollFlags, Timespec};
@@ -16,8 +17,11 @@ enum Pipe {
     Input,
 }
 
-pub(super) fn watch(shared: &Shared) {
-    if matches!(catch_unwind(AssertUnwindSafe(|| run(shared))), Ok(Ok(()))) {
+pub(super) fn watch(shared: &Shared, wake: &OwnedFd) {
+    if matches!(
+        catch_unwind(AssertUnwindSafe(|| run(shared, wake))),
+        Ok(Ok(()))
+    ) {
         return;
     }
     let mut state = shared.lock();
@@ -35,14 +39,14 @@ pub(super) fn watch(shared: &Shared) {
         bot.close_input();
         bot.output = None;
         bot.error = None;
-        bot.end(&shared.wake);
+        bot.end(shared);
     }
     shared.notify(&mut state, count);
     drop(state);
-    let _ = run(shared);
+    let _ = run(shared, wake);
 }
 
-fn run(shared: &Shared) -> rustix::io::Result<()> {
+fn run(shared: &Shared, wake: &OwnedFd) -> rustix::io::Result<()> {
     let mut chunk = vec![0; 65_536];
     loop {
         let mut state = shared.lock();
@@ -95,7 +99,7 @@ fn run(shared: &Shared) -> rustix::io::Result<()> {
             return Ok(());
         }
         drop(state);
-        let mut fds = vec![PollFd::new(&shared.wake, PollFlags::IN)];
+        let mut fds = vec![PollFd::new(wake, PollFlags::IN)];
         fds.extend(files.iter().map(|(_, pipe, fd)| {
             PollFd::new(
                 fd,
@@ -119,7 +123,7 @@ fn run(shared: &Shared) -> rustix::io::Result<()> {
             Err(error) => return Err(error),
         }
         if !fds[0].revents().is_empty() {
-            let _ = read(&shared.wake, &mut [0; 8]);
+            let _ = read(wake, &mut [0; 8]);
         }
         for ((seat, pipe, fd), event) in files.iter().zip(&fds[1..]) {
             if event.revents().is_empty() {
@@ -147,7 +151,7 @@ fn observe_exit(shared: &Shared, bot: &mut Watched) {
     if let Some(copy) = &mut bot.copy {
         copy.mark_exit(at);
     }
-    bot.end(&shared.wake);
+    bot.end(shared);
     bot.exit = None;
     bot.close_input();
     bot.patience = Some(at + PATIENCE);
@@ -174,7 +178,7 @@ fn advance(shared: &Shared, bot: &mut Watched) {
     if bot.patience.is_some_and(|at| time >= at) {
         bot.patience = None;
         if bot.exit.is_some() {
-            bot.end(&shared.wake);
+            bot.end(shared);
         } else {
             bot.output = None;
             bot.error = None;
@@ -233,7 +237,7 @@ fn read_output(
             // Take the time after the read and under the lock that orders the facts.
             if bot.record.feed(&chunk[..size], now()) {
                 bot.output = None;
-                bot.end(&shared.wake);
+                bot.end(shared);
             }
         }
         Ok(size @ 1..) => bot.record.keep_log(&chunk[..size]),

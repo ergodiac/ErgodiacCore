@@ -18,5 +18,8 @@ test = false
 ergodiac-native-core = { path = "../native-core" }
 pyo3.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+ergodiac-native-supervisor = { path = "../native-supervisor" }
+
 [lints]
 workspace = true

@@ -173,6 +173,7 @@ name = "ergodiac-native-py"
 version = "0.0.0"
 dependencies = [
  "ergodiac-native-core",
+ "ergodiac-native-supervisor",
  "pyo3",
 ]
 
