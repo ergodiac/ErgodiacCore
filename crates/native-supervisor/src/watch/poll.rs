@@ -3,7 +3,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use rustix::event::{PollFd, PollFlags, Timespec};
 use rustix::io::{Errno, read, write};
 
-use super::{Shared, Watched, now, remaining};
+use super::{Shared, Watched, now, remaining, systemd::exit_reason};
 use crate::facts::Kind;
 
 pub(super) const PATIENCE: i64 = 500_000_000;
@@ -35,7 +35,7 @@ pub(super) fn watch(shared: &Shared) {
         bot.close_input();
         bot.output = None;
         bot.error = None;
-        bot.end();
+        bot.end(&shared.wake);
     }
     shared.notify(&mut state, count);
     drop(state);
@@ -67,7 +67,7 @@ fn run(shared: &Shared) -> rustix::io::Result<()> {
                 bot.close_input();
             }
             let before = bot.record.fact_count();
-            advance(bot);
+            advance(shared, bot);
             count += bot.record.fact_count() - before;
             if !bot.live() {
                 shared.changed.notify_all();
@@ -128,13 +128,13 @@ fn run(shared: &Shared) -> rustix::io::Result<()> {
             match pipe {
                 Pipe::Exit => {
                     bot.record.mark_ending(now());
-                    bot.end();
+                    bot.end(&shared.wake);
                     bot.exit = None;
                     bot.close_input();
                     bot.patience = Some(now() + PATIENCE);
                 }
                 Pipe::Input => write_input(bot),
-                Pipe::Output | Pipe::Error => read_output(bot, *pipe, fd, &mut chunk),
+                Pipe::Output | Pipe::Error => read_output(shared, bot, *pipe, fd, &mut chunk),
             }
             let count =
                 bot.record.fact_count() - before + usize::from(ending != bot.record.ending());
@@ -143,40 +143,32 @@ fn run(shared: &Shared) -> rustix::io::Result<()> {
     }
 }
 
-fn advance(bot: &mut Watched) {
+fn advance(shared: &Shared, bot: &mut Watched) {
     if bot.patience.is_some_and(|at| now() >= at) {
         bot.patience = None;
         if bot.exit.is_some() {
-            bot.end();
+            bot.end(&shared.wake);
         } else {
             bot.output = None;
             bot.error = None;
         }
     }
-    if bot.exit.is_none()
-        && bot.output.is_none()
-        && bot.error.is_none()
-        && let Some(program) = &mut bot.program
-    {
-        let at = bot.record.ending().unwrap_or_else(now);
+    if bot.exit.is_some() || bot.output.is_some() || bot.error.is_some() {
+        return;
+    }
+    let at = bot.record.ending().unwrap_or_else(now);
+    if let Some(program) = &mut bot.program {
         let code = program.collect();
-        match code {
-            Some(code) => {
-                bot.record
-                    .finish(Kind::Exited, at, format!("it ended with code {code}"), true);
-            }
-            None => bot.record.finish(
-                Kind::SupervisorFailed,
-                at,
-                "the bot's exit code is unavailable",
-                false,
-            ),
-        }
+        let (kind, detail, by_bot) = exit_reason(code);
+        bot.record.finish(kind, at, detail, by_bot);
         if code.is_some() {
             bot.program = None;
         } else {
             bot.patience = Some(now() + PATIENCE);
         }
+    }
+    if let Some(fenced) = &mut bot.fenced {
+        fenced.finish(&mut bot.record, at);
     }
 }
 
@@ -198,14 +190,20 @@ fn write_input(bot: &mut Watched) {
     }
 }
 
-fn read_output(bot: &mut Watched, pipe: Pipe, fd: &std::os::fd::OwnedFd, chunk: &mut [u8]) {
+fn read_output(
+    shared: &Shared,
+    bot: &mut Watched,
+    pipe: Pipe,
+    fd: &std::os::fd::OwnedFd,
+    chunk: &mut [u8],
+) {
     let output = matches!(pipe, Pipe::Output);
     match read(fd, &mut *chunk) {
         Ok(size @ 1..) if output => {
             // Take the time after the read and under the lock that orders the facts.
             if bot.record.feed(&chunk[..size], now()) {
                 bot.output = None;
-                bot.end();
+                bot.end(&shared.wake);
             }
         }
         Ok(size @ 1..) => bot.record.keep_log(&chunk[..size]),
@@ -244,11 +242,12 @@ mod tests {
     fn a_ready_file_is_read_once_per_turn() {
         let (reader, writer) = pipe_with(PipeFlags::CLOEXEC | PipeFlags::NONBLOCK).unwrap();
         assert_eq!(write(&writer, b"firstsecond").unwrap(), 11);
+        let game = crate::watch::Match::new().unwrap();
         let mut bot = Watched::default();
         // Use a small chunk so the test works at any pipe capacity.
-        read_output(&mut bot, Pipe::Error, &reader, &mut [0; 5]);
+        read_output(&game.shared, &mut bot, Pipe::Error, &reader, &mut [0; 5]);
         assert_eq!(bot.record.log(), b"first");
-        read_output(&mut bot, Pipe::Error, &reader, &mut [0; 6]);
+        read_output(&game.shared, &mut bot, Pipe::Error, &reader, &mut [0; 6]);
         assert_eq!(bot.record.log(), b"firstsecond");
     }
 }

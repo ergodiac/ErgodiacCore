@@ -1,0 +1,309 @@
+use std::ffi::OsStr;
+use std::io::{self, Read};
+use std::os::fd::OwnedFd;
+use std::path::Path;
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::io::{Errno, read};
+use rustix::process::{Signal, pidfd_send_signal};
+
+use super::{after, now, remaining, wake};
+use crate::facts::Kind;
+use crate::program::{Plan, Program};
+use crate::record::Record;
+
+#[cfg(test)]
+mod tests;
+
+const DEADLINE: Duration = Duration::from_secs(3);
+const RETRY: Duration = Duration::from_millis(10);
+
+#[derive(Debug)]
+pub(super) struct Fenced {
+    // The watcher never locks this. Controlling a group can touch the filesystem.
+    pub(super) program: Arc<Mutex<Option<Program>>>,
+    pub(super) helper: Option<JoinHandle<()>>,
+    pub(super) finished: bool,
+    query: Option<(Plan, std::ffi::OsString)>,
+    answer: Receiver<Report>,
+    report: Option<Sender<Report>>,
+}
+
+#[derive(Debug)]
+struct Report {
+    limit: Result<bool, String>,
+    forced: bool,
+    ran: bool,
+    code: Option<i32>,
+}
+
+impl Fenced {
+    pub(super) fn new(program: Program, plan: &Plan, unit: &OsStr) -> Self {
+        let (report, answer) = mpsc::channel();
+        Self {
+            program: Arc::new(Mutex::new(Some(program))),
+            helper: None,
+            finished: false,
+            query: Some((
+                Plan {
+                    folder: plan.folder.clone(),
+                    environment: plan.environment.clone(),
+                    ..Plan::default()
+                },
+                unit.to_owned(),
+            )),
+            answer,
+            report: Some(report),
+        }
+    }
+
+    pub(super) fn end(&mut self, wake_fd: &Arc<OwnedFd>, exit: Option<&OwnedFd>) {
+        let Some((mut plan, unit)) = self.query.take() else {
+            return;
+        };
+        let program = Arc::clone(&self.program);
+        let wake_fd = Arc::clone(wake_fd);
+        let Some(report) = self.report.take() else {
+            return;
+        };
+        self.helper = thread::Builder::new()
+            .spawn(move || {
+                let Some(mut program) = program
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .take()
+                else {
+                    drop(report);
+                    wake(&wake_fd);
+                    return;
+                };
+                let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    program.end();
+                    let limit = broken_limit(&mut plan, &unit);
+                    let _ = await_exit(&program, after(Duration::from_millis(500)));
+                    let forced = program.forced();
+                    let ran = forced || program.bot_ran();
+                    let code = program.collect();
+                    Report {
+                        limit,
+                        forced,
+                        ran,
+                        code,
+                    }
+                }));
+                if let Ok(answer) = answer {
+                    let _ = report.send(answer);
+                }
+                drop(report);
+                wake(&wake_fd);
+            })
+            .ok();
+        if self.helper.is_none()
+            && let Some(exit) = exit
+        {
+            let _ = pidfd_send_signal(exit, Signal::KILL);
+        }
+    }
+
+    pub(super) fn finish(&mut self, record: &mut Record, at: i64) {
+        let answer = match self.answer.try_recv() {
+            Ok(answer) => answer.reason(record.log()),
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => failure("the fence helper failed"),
+        };
+        record.finish(answer.0, at, answer.1, answer.2);
+        self.finished = true;
+    }
+}
+
+impl Report {
+    fn reason(self, log: &[u8]) -> (Kind, String, bool) {
+        match self.limit {
+            Err(error) => (Kind::NotStarted, error, false),
+            Ok(true) => (Kind::LimitExceeded, "it used too much memory".into(), true),
+            Ok(false) if !self.forced && !self.ran => {
+                let text = String::from_utf8_lossy(&log[..log.len().min(300)]);
+                let trimmed = text.trim();
+                let detail = if trimmed.is_empty() {
+                    "the fence ended"
+                } else {
+                    trimmed
+                };
+                (
+                    Kind::NotStarted,
+                    detail.into(),
+                    log.starts_with(b"bwrap: execvp "),
+                )
+            }
+            Ok(false) => exit_reason(self.code),
+        }
+    }
+}
+
+pub(super) fn cpu_ns(group: &Path) -> Option<u64> {
+    // The group can outlive its launcher and the final fact.
+    let mut text = String::new();
+    std::fs::File::open(group.join("cpu.stat"))
+        .ok()?
+        .take(4096)
+        .read_to_string(&mut text)
+        .ok()?;
+    text.lines()
+        .find_map(|line| line.strip_prefix("usage_usec "))?
+        .parse::<u64>()
+        .ok()?
+        .checked_mul(1000)
+}
+
+pub(super) fn exit_reason(code: Option<i32>) -> (Kind, String, bool) {
+    code.map_or_else(
+        || failure("the bot's exit code is unavailable"),
+        |code| (Kind::Exited, format!("it ended with code {code}"), true),
+    )
+}
+
+fn failure(detail: &str) -> (Kind, String, bool) {
+    (Kind::SupervisorFailed, detail.into(), false)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Answer {
+    final_state: bool,
+    failed: bool,
+    oom: bool,
+}
+
+fn interpret(text: &str) -> Answer {
+    let mut active = "";
+    let mut result = "";
+    for line in text.lines() {
+        if let Some(("ActiveState", value)) = line.split_once('=') {
+            active = value;
+        } else if let Some(("Result", value)) = line.split_once('=') {
+            result = value;
+        }
+    }
+    Answer {
+        final_state: matches!(active, "failed" | "inactive"),
+        failed: active == "failed",
+        oom: result == "oom-kill",
+    }
+}
+
+fn broken_limit(plan: &mut Plan, unit: &OsStr) -> Result<bool, String> {
+    let until = after(DEADLINE);
+    let retry_until = after(Duration::from_millis(500));
+    loop {
+        let args = [
+            OsStr::new("show"),
+            unit,
+            "-p".as_ref(),
+            "ActiveState".as_ref(),
+            "-p".as_ref(),
+            "Result".as_ref(),
+        ];
+        let text = systemctl(plan, &args, until)
+            .map_err(|error| format!("the user's systemd does not answer: {error}"))?;
+        let answer = interpret(&text);
+        if answer.failed {
+            let _ = systemctl(plan, &["reset-failed".as_ref(), unit], until);
+        }
+        if answer.oom || answer.final_state || now() >= retry_until {
+            return Ok(answer.oom);
+        }
+        thread::sleep(remaining(retry_until).min(RETRY));
+        if now() >= retry_until {
+            return Ok(false);
+        }
+    }
+}
+
+fn systemctl(plan: &mut Plan, args: &[&OsStr], until: i64) -> io::Result<String> {
+    plan.command = ["systemctl".into(), "--user".into()]
+        .into_iter()
+        .chain(args.iter().map(|word| (*word).to_owned()))
+        .collect();
+    if remaining(until).is_zero() {
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "systemctl took more than 3 seconds",
+        ));
+    }
+    // Program::start uses the same spawn lock and search rules as a bot.
+    let (mut program, pipes) = Program::start(plan)?;
+    drop(pipes.input);
+    let mut logs = [
+        (Some(pipes.output), Vec::new()),
+        (Some(pipes.error), Vec::new()),
+    ];
+    let mut bytes = [0; 4096];
+    loop {
+        let left = remaining(until);
+        if left.is_zero() {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "systemctl took more than 3 seconds",
+            ));
+        }
+        let ended = program.has_ended();
+        let mut progress = false;
+        for (fd, log) in &mut logs {
+            let Some(pipe) = fd else { continue };
+            match read(pipe, &mut bytes) {
+                Ok(0) => *fd = None,
+                Ok(size) => {
+                    progress = true;
+                    log.extend_from_slice(&bytes[..size.min(65_536 - log.len())]);
+                }
+                Err(Errno::AGAIN | Errno::INTR) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        if ended && !progress {
+            return match program.collect() {
+                Some(0) => Ok(String::from_utf8_lossy(&logs[0].1).into_owned()),
+                code => {
+                    let stderr = String::from_utf8_lossy(&logs[1].1);
+                    Err(io::Error::other(format!(
+                        "systemctl ended with code {}: {}",
+                        code.unwrap_or(0),
+                        stderr.trim()
+                    )))
+                }
+            };
+        }
+        let mut fds: Vec<_> = program
+            .pidfd()
+            .into_iter()
+            .map(|fd| PollFd::from_borrowed_fd(fd, PollFlags::IN))
+            .collect();
+        fds.extend(
+            logs.iter()
+                .filter_map(|(fd, _)| fd.as_ref())
+                .map(|fd| PollFd::new(fd, PollFlags::IN)),
+        );
+        poll_until(&mut fds, left)?;
+    }
+}
+
+fn await_exit(program: &Program, until: i64) -> io::Result<()> {
+    if let Some(fd) = program.pidfd() {
+        let mut fds = [PollFd::from_borrowed_fd(fd, PollFlags::IN)];
+        while !program.has_ended() && !remaining(until).is_zero() {
+            poll_until(&mut fds, remaining(until))?;
+        }
+    }
+    Ok(())
+}
+
+fn poll_until(fds: &mut [PollFd<'_>], left: Duration) -> io::Result<()> {
+    let timeout = Timespec::try_from(left).map_err(io::Error::other)?;
+    match poll(fds, Some(&timeout)) {
+        Ok(_) | Err(Errno::INTR) => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}

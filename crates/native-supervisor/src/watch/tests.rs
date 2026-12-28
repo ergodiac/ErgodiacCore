@@ -25,7 +25,7 @@ fn start(game: &mut Match, script: &str) -> Bot {
     game.start(&plan(script)).unwrap()
 }
 
-fn fact_by(game: &Match, bot: &Bot, until: i64) -> Fact {
+pub(super) fn fact_by(game: &Match, bot: &Bot, until: i64) -> Fact {
     let give_up = until + 5 * SECOND;
     loop {
         let seen = game.changes();

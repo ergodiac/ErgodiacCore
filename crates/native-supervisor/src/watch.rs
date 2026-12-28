@@ -16,6 +16,8 @@ use crate::program::{Pipes, Plan, Program};
 use crate::record::Record;
 
 mod poll;
+mod systemd;
+use systemd::Fenced;
 #[cfg(test)]
 mod tests;
 
@@ -33,13 +35,14 @@ pub struct Match {
 pub struct Bot {
     shared: Arc<Shared>,
     seat: usize,
+    group: Option<std::path::PathBuf>,
     /// The time just before the program was started.
     pub started: i64,
 }
 
 #[derive(Debug)]
 struct Shared {
-    wake: OwnedFd,
+    wake: Arc<OwnedFd>,
     changed: Condvar,
     state: Mutex<State>,
     #[cfg(test)]
@@ -59,6 +62,7 @@ struct State {
 struct Watched {
     record: Record,
     program: Option<Program>,
+    fenced: Option<Fenced>,
     exit: Option<Arc<OwnedFd>>,
     input: Option<Arc<OwnedFd>>,
     output: Option<Arc<OwnedFd>>,
@@ -75,7 +79,7 @@ impl Match {
     /// Returns an error if the wake file or thread could not be made.
     pub fn new() -> io::Result<Self> {
         let shared = Arc::new(Shared {
-            wake: eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK)?,
+            wake: Arc::new(eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK)?),
             changed: Condvar::new(),
             state: Mutex::default(),
             #[cfg(test)]
@@ -112,7 +116,11 @@ impl Match {
                 },
                 exit,
             )) => {
-                bot.program = Some(program);
+                if let Some(unit) = plan.group.as_deref().and_then(std::path::Path::file_name) {
+                    bot.fenced = Some(Fenced::new(program, plan, unit));
+                } else {
+                    bot.program = Some(program);
+                }
                 bot.exit = Some(Arc::new(exit));
                 bot.input = Some(Arc::new(input));
                 bot.output = Some(Arc::new(output));
@@ -122,7 +130,7 @@ impl Match {
                 bot.record.finish(
                     Kind::NotStarted,
                     now(),
-                    error.to_string(),
+                    os_message(&error),
                     own_fault(&error),
                 );
             }
@@ -133,12 +141,14 @@ impl Match {
             return Err(io::Error::other("the supervisor has stopped"));
         }
         let seat = state.bots.len();
+        let group = bot.fenced.as_ref().and_then(|_| plan.group.clone());
         self.shared.notify(&mut state, bot.record.fact_count());
         state.bots.push(bot);
         self.shared.wake();
         Ok(Bot {
             shared: Arc::clone(&self.shared),
             seat,
+            group,
             started,
         })
     }
@@ -162,26 +172,35 @@ impl Match {
     /// Return which bots were still outstanding at the end of the grace.
     pub fn stop(&mut self, grace: Duration) -> &[bool] {
         if let Some(watcher) = self.watcher.take() {
-            {
-                let mut state = self.shared.lock();
-                for bot in &mut state.bots {
-                    if let Some(program) = &mut bot.program {
-                        let _ = program.resume();
-                    }
-                }
-                state.closing = true;
+            let seats = self.shared.lock().bots.len();
+            for seat in 0..seats {
+                let _ = self
+                    .shared
+                    .control(seat, |program| program.map_or(Ok(()), Program::resume));
             }
+            self.shared.lock().closing = true;
             self.shared.wake();
             self.shared
                 .wait_until(after(grace), |state| state.bots.iter().any(Watched::live));
             let mut state = self.shared.lock();
             self.forced = state.bots.iter().map(Watched::live).collect();
             for bot in &mut state.bots {
-                bot.end();
+                bot.end(&self.shared.wake);
             }
             drop(state);
             self.shared.wake();
-            join_until(watcher, after(Duration::from_secs(2)));
+            let until = after(Duration::from_secs(6));
+            join_until(watcher, until);
+            let helpers: Vec<_> = self
+                .shared
+                .lock()
+                .bots
+                .iter_mut()
+                .filter_map(|bot| bot.fenced.as_mut()?.helper.take())
+                .collect();
+            for helper in helpers {
+                join_until(helper, until);
+            }
         }
         &self.forced
     }
@@ -230,7 +249,7 @@ impl Bot {
         let before = bot.record.fact_count();
         let fact = check(&mut bot.record);
         if bot.record.fact_count() > before {
-            bot.end();
+            bot.end(&self.shared.wake);
             self.shared.notify(&mut state, 1);
         }
         fact
@@ -253,20 +272,18 @@ impl Bot {
     }
 
     fn control(&self, operation: impl FnOnce(&mut Program) -> io::Result<()>) -> io::Result<()> {
-        self.shared.lock().bots[self.seat]
-            .program
-            .as_mut()
-            .map_or(Ok(()), operation)
+        self.shared
+            .control(self.seat, |program| program.map_or(Ok(()), operation))
     }
 
     /// End the bot and its children.
     pub fn end(&self) {
-        self.shared.lock().bots[self.seat].end();
+        self.shared.lock().bots[self.seat].end(&self.shared.wake);
     }
 
     /// Processor time in nanoseconds, if the system reports it.
     pub fn cpu_ns(&self) -> Option<u64> {
-        None
+        self.group.as_deref().and_then(systemd::cpu_ns)
     }
 
     /// The standard error kept for the author.
@@ -288,7 +305,24 @@ impl Shared {
     }
 
     fn wake(&self) {
-        let _ = retry_on_intr(|| rustix::io::write(&self.wake, &1_u64.to_ne_bytes()));
+        wake(&self.wake);
+    }
+
+    fn control<T>(&self, seat: usize, operation: impl FnOnce(Option<&mut Program>) -> T) -> T {
+        let mut state = self.lock();
+        let bot = &mut state.bots[seat];
+        if let Some(fenced) = &bot.fenced {
+            let program = Arc::clone(&fenced.program);
+            drop(state);
+            operation(
+                program
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .as_mut(),
+            )
+        } else {
+            operation(bot.program.as_mut())
+        }
     }
 
     fn wait_until(&self, until: i64, mut pending: impl FnMut(&State) -> bool) {
@@ -308,12 +342,15 @@ impl Shared {
 
 impl Watched {
     fn live(&self) -> bool {
-        self.program.is_some()
+        self.program.is_some() || self.fenced.as_ref().is_some_and(|fenced| !fenced.finished)
     }
 
-    fn end(&mut self) {
+    fn end(&mut self, wake: &Arc<OwnedFd>) {
         if let Some(program) = &mut self.program {
             program.end();
+        }
+        if let Some(fenced) = &mut self.fenced {
+            fenced.end(wake, self.exit.as_deref());
         }
     }
 
@@ -325,17 +362,26 @@ impl Watched {
 }
 
 fn launch(plan: &Plan) -> io::Result<(Program, Pipes, OwnedFd)> {
-    if plan.group.is_some() {
-        return Err(io::Error::other(
-            "this supervisor cannot yet start a fenced bot",
-        ));
-    }
     let (program, pipes) = Program::start(plan)?;
     let exit = program
         .pidfd()
         .ok_or_else(|| io::Error::other("the bot has no process handle"))?
         .try_clone_to_owned()?;
     Ok((program, pipes, exit))
+}
+
+fn wake(fd: &OwnedFd) {
+    let _ = retry_on_intr(|| rustix::io::write(fd, &1_u64.to_ne_bytes()));
+}
+
+fn os_message(error: &io::Error) -> String {
+    let text = error.to_string();
+    if let Some(code) = error.raw_os_error()
+        && let Some(message) = text.strip_suffix(&format!(" (os error {code})"))
+    {
+        return message.to_owned();
+    }
+    text
 }
 
 fn own_fault(error: &io::Error) -> bool {
