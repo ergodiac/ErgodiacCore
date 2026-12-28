@@ -44,7 +44,8 @@ a lot, so always play a hundred or more.
 | `call` | Do you call Kaboom? | At the end of your turn |
 
 Most requests are `pair` and `shuffle`, and they come when others have their turn. If your bot is slow, it
-misses these first. A missed turn costs a card, and after 12 missed requests in a row you are out.
+misses these first. A missed turn costs a card, and so does every third missed round of `pair`. What it misses while
+it is still busy with an earlier request costs only the move, but after 12 missed requests in a row you are out.
 
 ## 3. What you see
 

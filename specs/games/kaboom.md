@@ -169,21 +169,26 @@ takes part in pair-making.
 ## 8. Faults
 
 8.1 A **fault** is a request without a legal answer: too late, not allowed, an error in the bot, or
-no bot at all. Each request that a bot misses is a fault, also while it is still busy with an
-earlier one.
+no bot at all.
+
+One slow answer can make a bot miss several requests, because it is still busy when the next ones
+come. Only the first of them counts for penalty cards (8.2, 8.3). The others are **busy faults**:
+each costs the move, as any fault does, but no penalty card. They count in 8.5, so a bot that hangs
+is out in the end.
 
 8.2 **In a turn**, the drawn card is placed. This is a **pass**. The player gets a penalty card at
-once, before pair-making.
+once, before pair-making. After a busy fault, there is no penalty card.
 
 8.3 **In pair-making**, the player tries nothing in this round. Every third such fault of the same
-player (a setting), counted over the whole game, costs a penalty card.
+player (a setting), counted over the whole game, costs a penalty card. Busy faults are not counted
+here.
 
 8.4 **When a card is owed**, it is chosen at random. In an effect, the rest of the effect is lost.
 In the first look, the shuffle step and the call, nothing happens.
 
 8.5 A player who reaches a number of faults in a row (a setting, 12) is out at once, before anything
-else that follows from the fault. Any legal answer starts the count again. A useless entry in a
-queue is not a fault.
+else that follows from the fault. Busy faults count too. Any legal answer starts the count again. A
+useless entry in a queue is not a fault.
 
 ## 9. Players who are out
 
@@ -319,7 +324,7 @@ Each request comes with this observation:
 | `turns` | How many turns there were, this one included |
 | `deck` | The number of cards in the deck |
 | `players` | For each seat: `held`, the positions that hold a card; `turns`; and `out` |
-| `faults` | The player's own: `in_a_row`, and `pairing` for all in pair-making |
+| `faults` | The player's own: `in_a_row`, and `pairing` for those that 8.3 counts |
 | `pile` | The cards, the target last |
 | `known` | The cards that the player knows: `seat`, `pos`, `card`, `since` and `how` |
 | `hand_history` | `seat`, `cards`, `size` and `at`, the oldest first |
