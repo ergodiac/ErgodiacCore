@@ -13,6 +13,7 @@ from typing import Final, Self, cast, final
 
 from ergodiac.core.seeds import MasterSeed
 from ergodiac.engine.ladder.results import Entry, GameResult, Player, points
+from ergodiac.engine.ladder.rounds import block_seats
 
 __all__ = ["LadderError", "LadderStore"]
 
@@ -205,10 +206,22 @@ class LadderStore:
             game: The game.
 
         Raises:
-            LadderError: If its block is unknown, or it has a result already.
+            LadderError: If its block is unknown, it is not planned like this, or it has a result
+                already.
         """
         try:
             with self._change():
+                table = self.blocks(game.round).get(game.block)
+                if table is None:
+                    message = f"block is unknown: round {game.round} has no block {game.block}"
+                    raise LadderError(message)
+                seats = tuple(player.entry for player in game.players)
+                if game.game >= len(table) or seats != block_seats(table, game.game):
+                    message = (
+                        f"game {game.game} of block {game.block} is not planned "
+                        f"for {', '.join(seats)}"
+                    )
+                    raise LadderError(message)
                 before = [one for one in self.games(game.block) if one.game == game.game]
                 attempt = len(before)
                 # Only a fault of the computer lets a game be played again.
@@ -220,7 +233,7 @@ class LadderStore:
                     (game.block, game.game, attempt, game.match_id, game.model_dump_json()),
                 )
         except sqlite3.IntegrityError as error:
-            message = f"the match {game.match_id} has a result already, or its block is unknown"
+            message = f"the match {game.match_id} has a result already"
             raise LadderError(message) from error
 
     def games(self, block: int | None = None) -> tuple[GameResult, ...]:
