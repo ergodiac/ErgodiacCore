@@ -1,0 +1,8 @@
+# Some hosts, GitHub's among them, leave a file of their own open in every program they start. The
+# supervisor refuses to start a bot that would inherit it, so the tests start without such files.
+[target.'cfg(target_os = "linux")']
+runner = [
+  "python3",
+  "-c",
+  "import os, sys; os.closerange(3, 65536); os.execv(sys.argv[1], sys.argv[1:])",
+]

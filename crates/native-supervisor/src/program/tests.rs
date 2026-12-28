@@ -2,12 +2,14 @@
 
 use std::io;
 use std::os::unix::fs::PermissionsExt;
+use std::process::Command;
+use std::sync::Barrier;
 use std::thread;
 use std::time::{Duration, Instant};
 use std::{fs, path::PathBuf};
 
 use rustix::fs::{OFlags, fcntl_getfl};
-use rustix::io::{Errno, FdFlags, fcntl_getfd};
+use rustix::io::{Errno, FdFlags, fcntl_getfd, fcntl_setfd};
 use rustix::process::{WaitIdStatus, getpgid, getsid};
 
 use super::*;
@@ -173,4 +175,76 @@ fn dropping_a_program_collects_it() {
         .unwrap_err(),
         Errno::CHILD
     );
+}
+#[test]
+fn files_are_private_to_each_spawn() {
+    let barrier = Barrier::new(3);
+    thread::scope(|scope| {
+        for seat in 0..3 {
+            let barrier = &barrier;
+            scope.spawn(move || {
+                let mut config = plan(&[
+                    "bash",
+                    "-c",
+                    r#"
+                    [[ $1 == --file && $3 == --status && $5 == -- ]] || exit 1
+                    for fd in /proc/self/fd/*; do
+                        [[ -e $fd ]] || continue
+                        case ${fd##*/} in 0|1|2|"$2"|"$4") ;; *) exit 2 ;; esac
+                    done
+                    read -r text <&"$2" && [[ $text == "$6" ]] || exit 3
+                    printf '{"ex' >&"$4"
+                    echo ready
+                    read -r text
+                    printf 'it-code":0}\n' >&"$4"
+                "#,
+                    "bash",
+                ]);
+                config
+                    .files
+                    .push(("--file".into(), format!("bot-{seat}\n").into_bytes()));
+                config.status = Some("--status".into());
+                config.arguments = vec!["--".into(), format!("bot-{seat}").into()];
+                barrier.wait();
+                let (mut program, pipes) = Program::start(&config).unwrap();
+                assert_eq!(line(&pipes.output), "ready\n");
+                assert!(!program.bot_ran());
+                rustix::io::write(&pipes.input, b"go\n").unwrap();
+                assert_eq!(exit(&program).exit_status(), Some(0));
+                assert!(program.bot_ran());
+                assert!(program.bot_ran());
+            });
+        }
+    });
+}
+
+#[test]
+fn inheritable_descriptor_is_refused() {
+    const CHILD: &str = "ERGODIAC_TEST_INHERITABLE";
+    if std::env::var_os(CHILD).is_some() {
+        let file = File::open("/dev/null").unwrap();
+        fcntl_setfd(&file, FdFlags::empty()).unwrap();
+        for error in [
+            check_inherited_fds().unwrap_err(),
+            Program::start(&plan(&["true"])).unwrap_err(),
+        ] {
+            assert!(
+                error.to_string().contains("would leak to the bot"),
+                "{error}"
+            );
+        }
+        return;
+    }
+    let status = {
+        let _lock = start::spawn_lock();
+        Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "program::tests::inheritable_descriptor_is_refused",
+            ])
+            .env(CHILD, "1")
+            .status()
+            .unwrap()
+    };
+    assert!(status.success());
 }

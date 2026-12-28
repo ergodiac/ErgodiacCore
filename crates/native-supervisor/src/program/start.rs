@@ -1,21 +1,74 @@
 use std::ffi::OsStr;
-use std::fs;
-use std::io;
-use std::os::fd::{AsFd, OwnedFd};
+use std::fs::{self, File};
+use std::io::{self, Seek, Write};
+use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use rustix::fs::{Access, AtFlags, CWD, OFlags, accessat, fcntl_setfl};
-use rustix::io::Errno;
+use rustix::fs::{Access, AtFlags, CWD, MemfdFlags, OFlags, accessat, fcntl_setfl, memfd_create};
+use rustix::io::{Errno, FdFlags, fcntl_dupfd_cloexec, fcntl_setfd};
 use rustix::pipe::{PipeFlags, pipe_with};
 use rustix::process::{Pid, PidfdFlags, Resource, Rlimit, pidfd_open, prlimit};
 
 use super::{Pipes, Plan, Program, Running, child_status, reap};
 
+static SPAWN: Mutex<()> = Mutex::new(());
+
+pub(super) fn spawn_lock() -> MutexGuard<'static, ()> {
+    SPAWN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Check that the process has no inheritable descriptors above standard error.
+///
+/// # Errors
+/// Returns an error if a descriptor would leak or the check could not be made.
+pub fn check_inherited_fds() -> io::Result<()> {
+    let _lock = spawn_lock();
+    check_fds()
+}
+
+fn check_fds() -> io::Result<()> {
+    for entry in fs::read_dir("/proc/self/fdinfo")? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if name
+            .to_str()
+            .and_then(|s| s.parse::<u32>().ok())
+            .is_none_or(|fd| fd <= 2)
+        {
+            continue;
+        }
+        let info = match fs::read_to_string(entry.path()) {
+            Ok(info) => info,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        let flags = info
+            .lines()
+            .find_map(|line| line.strip_prefix("flags:"))
+            .and_then(|flags| u64::from_str_radix(flags.trim(), 8).ok())
+            .ok_or_else(|| {
+                io::Error::other("cannot read descriptor flags from /proc/self/fdinfo")
+            })?;
+        if flags & u64::from(OFlags::CLOEXEC.bits()) == 0 {
+            return Err(io::Error::other(format!(
+                "file descriptor {} would leak to the bot",
+                name.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
 impl Program {
     /// Start a bot from a thread that lives as long as the match. The fence ends the bot when
     /// that thread exits.
+    ///
+    /// The caller must keep unrelated descriptors close-on-exec and leave the child's exit
+    /// status to this object. Other code that spawns processes must be kept out of this call
+    /// while it makes the bot's own files inheritable.
     ///
     /// # Errors
     /// Returns an error for an invalid plan or a failure to start or set up the process.
@@ -58,18 +111,20 @@ impl Program {
             .env_clear()
             .envs(plan.environment.iter().map(|(key, value)| (key, value)));
 
-        let (mut child, pipes) = spawn(command, plan)?;
+        let (mut child, pipes, status) = spawn(command, plan)?;
         let pid = Pid::from_child(&child);
         match setup(pid, plan.memory_bytes) {
             Ok(pidfd) => Ok((
                 Self {
                     running: Some(Running { child, pidfd }),
+                    status,
+                    status_match: 0,
                     group: plan.group.clone(),
                 },
                 pipes,
             )),
             Err(error) => {
-                drop(pipes);
+                drop((pipes, status));
                 let _ = child.kill();
                 reap(&mut child, plan.group.as_deref());
                 Err(error.into())
@@ -141,7 +196,35 @@ fn nonblocking_pipe(input: bool) -> io::Result<(OwnedFd, OwnedFd)> {
     Ok((ours, theirs))
 }
 
-fn spawn(mut command: Command, plan: &Plan) -> io::Result<(Child, Pipes)> {
+fn give(
+    command: &mut Command,
+    files: &mut Vec<OwnedFd>,
+    option: &OsStr,
+    mut fd: OwnedFd,
+) -> io::Result<()> {
+    if fd.as_raw_fd() <= 2 {
+        fd = fcntl_dupfd_cloexec(&fd, 3)?;
+    }
+    command.arg(option).arg(fd.as_raw_fd().to_string());
+    files.push(fd);
+    Ok(())
+}
+
+fn spawn(mut command: Command, plan: &Plan) -> io::Result<(Child, Pipes, Option<File>)> {
+    let mut inherited = Vec::new();
+    for (option, bytes) in &plan.files {
+        let mut file = File::from(memfd_create("ergodiac", MemfdFlags::CLOEXEC)?);
+        file.write_all(bytes)?;
+        file.rewind()?;
+        give(&mut command, &mut inherited, option, file.into())?;
+    }
+    let status = if let Some(option) = &plan.status {
+        let (read, write) = nonblocking_pipe(false)?;
+        give(&mut command, &mut inherited, option, write)?;
+        Some(File::from(read))
+    } else {
+        None
+    };
     let (input, child_input) = nonblocking_pipe(true)?;
     let (output, child_output) = nonblocking_pipe(false)?;
     let (error, child_error) = nonblocking_pipe(false)?;
@@ -150,12 +233,25 @@ fn spawn(mut command: Command, plan: &Plan) -> io::Result<(Child, Pipes)> {
         .stdin(Stdio::from(child_input))
         .stdout(Stdio::from(child_output))
         .stderr(Stdio::from(child_error));
+
+    let _lock = spawn_lock();
+    let child = (|| {
+        check_fds()?;
+        for fd in &inherited {
+            fcntl_setfd(fd, FdFlags::empty())?;
+        }
+        command.spawn()
+    })();
+    // Another spawn must see neither these inheritable files nor the child's pipe ends.
+    drop(inherited);
+    drop(command);
     Ok((
-        command.spawn()?,
+        child?,
         Pipes {
             input,
             output,
             error,
         },
+        status,
     ))
 }

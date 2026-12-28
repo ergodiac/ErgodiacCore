@@ -2,7 +2,7 @@
 
 use std::ffi::OsString;
 use std::fs::File;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::process::Child;
@@ -16,6 +16,7 @@ use rustix::process::{
 mod start;
 #[cfg(test)]
 mod tests;
+pub use start::check_inherited_fds;
 
 /// The data needed to start one program.
 #[derive(Clone, Debug, Default)]
@@ -26,7 +27,11 @@ pub struct Plan {
     pub folder: PathBuf,
     /// The entire environment of the program, including its search path.
     pub environment: Vec<(OsString, OsString)>,
-    /// The final arguments to the program.
+    /// Options followed by the numbers of files holding these bytes.
+    pub files: Vec<(OsString, Vec<u8>)>,
+    /// An option followed by the number of a pipe for the fence's status.
+    pub status: Option<OsString>,
+    /// The arguments that come after the files and status pipe.
     pub arguments: Vec<OsString>,
     /// Put the program in a new session.
     pub own_session: bool,
@@ -53,6 +58,8 @@ pub struct Pipes {
 #[derive(Debug)]
 pub struct Program {
     running: Option<Running>,
+    status: Option<File>,
+    status_match: usize,
     group: Option<PathBuf>,
 }
 
@@ -81,6 +88,36 @@ impl Program {
     /// The process handle that becomes readable when the child exits.
     pub fn pidfd(&self) -> Option<BorrowedFd<'_>> {
         self.running.as_ref().map(|running| running.pidfd.as_fd())
+    }
+
+    /// Say whether the fence reported an exit code. A plain program has already started.
+    pub fn bot_ran(&mut self) -> bool {
+        const EXIT: &[u8] = b"\"exit-code\"";
+        let Some(status) = self.status.as_mut() else {
+            return true;
+        };
+        // Read only what is already there. A longer stream must not hold up other bots.
+        let ready = retry_on_intr(|| rustix::io::ioctl_fionread(&*status)).unwrap_or(0);
+        let mut input = status.take(ready);
+        let mut chunk = [0; 4096];
+        while self.status_match < EXIT.len() {
+            let length = match input.read(&mut chunk) {
+                Ok(length @ 1..) => length,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                _ => break,
+            };
+            for &byte in &chunk[..length] {
+                if byte == EXIT[self.status_match] {
+                    self.status_match += 1;
+                    if self.status_match == EXIT.len() {
+                        return true;
+                    }
+                } else {
+                    self.status_match = usize::from(byte == EXIT[0]);
+                }
+            }
+        }
+        self.status_match == EXIT.len()
     }
 
     fn kill_tree(&self) {
