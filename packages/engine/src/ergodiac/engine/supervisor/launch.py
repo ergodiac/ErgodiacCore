@@ -275,7 +275,12 @@ class _Plain:
         if sys.platform == "win32":
             self.process.kill()
         else:
+            # Once the program is gone and its children are ended, nobody is left in the group. The
+            # system may then give its number to a program that is not a bot, so this is the last
+            # signal to it.
+            last = self.process.returncode is not None
             self._signal(signal.SIGKILL)
+            self._closed = self._closed or last
 
     def not_started(self, log: bytes) -> tuple[str, bool] | None:
         del log  # A program that cannot be started is noticed at once.
@@ -287,7 +292,6 @@ class _Plain:
         return None
 
     def close(self) -> None:
-        # The system may give the number of the group to somebody else from now on.
         self._closed = True
 
 
