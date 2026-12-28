@@ -113,7 +113,7 @@ pub(super) fn failed(bot: &mut Watched, shared: &Shared, detail: &str) -> usize 
     );
     bot.close_input();
     bot.output = None;
-    bot.end(&shared.wake);
+    bot.end(shared);
     bot.record.fact_count() - before
 }
 
