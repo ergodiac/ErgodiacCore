@@ -168,9 +168,10 @@ def _play_one(
     task = Task(game=settings.game, config=settings.config, request=request, folder=place)
     replay, result = play_apart(task, settings.seconds)
     versions = {entry.name: entry.version for entry in store.entries()}
-    if replay is not None and replay.header is not None:
+    header = None if replay is None else replay.header
+    if header is not None:
         # What was really played, if somebody changed a file in the meantime.
-        versions |= {bot.name: bot.version_hash for bot in replay.header.players}
+        versions |= {bot.name: bot.version_hash for bot in header.players}
     return GameResult(
         match_id=match_id,
         round=planned.round,
@@ -180,6 +181,7 @@ def _play_one(
         rules_version=about.rules_version,
         higher_score_wins=about.higher_score_wins,
         result=result,
+        header=header,
     )
 
 

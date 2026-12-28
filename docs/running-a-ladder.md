@@ -122,6 +122,6 @@ gunzip --keep replay.jsonl.gz
 ergodiac replay replay.jsonl
 ```
 
-Give an author only the files of their own bot. You may delete old folders: the results are in
-`ladder.sqlite`. That file is the only thing you must keep, so copy it now and then while the ladder
-is stopped.
+Give an author only the files of their own bot. You may delete old folders: `ladder.sqlite` has the
+results, and the settings and time limits of each game. That file is the only thing you must keep, so copy
+it now and then while the ladder is stopped.

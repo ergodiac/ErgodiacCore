@@ -6,7 +6,7 @@ from typing import Annotated
 from pydantic import Field
 
 from ergodiac.core.models import Hash, InputModel, OutputModel
-from ergodiac.core.replay import Result
+from ergodiac.core.replay import Header, Result
 
 __all__ = ["Entry", "GameResult", "LadderRules", "Player", "points"]
 
@@ -77,6 +77,8 @@ class GameResult(OutputModel):
         rules_version: The version of the game's rules.
         higher_score_wins: Whether a higher score is better in this game.
         result: How the match ended.
+        header: How it was played: with which settings, time limits and protections. It is None
+            if there is no replay, as after a fault of the computer.
     """
 
     match_id: Name
@@ -87,6 +89,7 @@ class GameResult(OutputModel):
     rules_version: AtLeastOne
     higher_score_wins: bool
     result: Result
+    header: Header | None = None
 
     @property
     def failed_starts(self) -> tuple[int, ...]:

@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -14,6 +15,7 @@ import pytest
 from ergodiac.cli import ladder, ladder_game, main
 from ergodiac.cli.ladder_folder import LadderFolder
 from ergodiac.core.replay import Fault, Result
+from ergodiac.engine.ladder import LadderStore
 
 GUIDE = Path(__file__).parents[2] / "docs" / "running-a-ladder.md"
 TAKES = 'return {"type": "take", "count": 1}'
@@ -175,3 +177,23 @@ def test_the_settings_in_the_guide_are_right(folder):
     usual = {"game": "kaboom", "players": 4, "config": {"turn_cap": 150}, "ranked": True}
     changed = LadderFolder(folder).settings.model_dump(exclude={"authors"}, exclude_defaults=True)
     assert changed == usual
+
+
+def test_a_game_keeps_its_settings_and_limits_without_its_replay(place):
+    assert main(["ladder", ".", "--rounds", "1"]) == 0
+    shutil.rmtree(place / "games")
+    with LadderStore(place / "ladder.sqlite", "take_stones", 2) as store:
+        header = store.games()[0].header
+    assert header is not None
+    # With the settings that nobody wrote down, as their usual values may change.
+    assert header.config == {"stones": 3, "most": 3}
+    assert header.clock.per_move_ms == 60000
+    assert not header.ranked
+
+
+def test_a_game_without_a_replay_has_no_header(place, monkeypatch):
+    void = Result(status="void", outcome=None, faults=(Fault(seat=None, code="host_fault"),))
+    monkeypatch.setattr(ladder, "play_apart", lambda *_: (None, void))
+    assert main(["ladder", ".", "--rounds", "1"]) == 2
+    with LadderStore(place / "ladder.sqlite", "take_stones", 2) as store:
+        assert [game.header for game in store.games()] == [None] * 3
