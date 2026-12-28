@@ -68,6 +68,29 @@ impl Drop for Folder {
 }
 
 #[test]
+fn a_broken_limit_is_forgotten_if_the_reason_comes_before_the_end() {
+    let dir = Folder::new("early");
+    let ctl = dir.0.join("systemctl");
+    fs::write(
+        &ctl,
+        "#!/bin/sh\necho \"$2\" >> asked\nstate=active\n[ \"$(wc -l < asked)\" -gt 1 ] && state=failed\n\
+         printf 'ActiveState=%s\\nResult=oom-kill\\n' \"$state\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&ctl, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut path = dir.0.clone().into_os_string();
+    path.push(":/usr/bin:/bin");
+    let mut config = Plan {
+        folder: dir.0.clone(),
+        environment: vec![("PATH".into(), path)],
+        ..Plan::default()
+    };
+    assert_eq!(broken_limit(&mut config, "x.scope".as_ref()), Ok(true));
+    let asked = fs::read_to_string(dir.0.join("asked")).unwrap();
+    assert_eq!(asked, "show\nshow\nreset-failed\n");
+}
+
+#[test]
 fn hung_systemctl_does_not_hold_up_another_bot() {
     let dir = Folder::new("hung");
     let ctl = dir.0.join("systemctl");

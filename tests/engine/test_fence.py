@@ -196,6 +196,27 @@ def test_too_much_memory_is_reported(fence):
 
 
 @fenced
+def test_a_broken_limit_is_forgotten_if_the_reason_comes_before_the_end(fence, monkeypatch):
+    asked = []
+
+    def slow(*arguments):
+        if arguments[0] != "show" or "Result" not in arguments:
+            asked.append(arguments[0])
+            return ""
+        state = "failed" if "show" in asked else "active"
+        asked.append("show")
+        return f"ActiveState={state}\nResult=oom-kill\n"
+
+    with Running(fence, odd("echo")) as (supervisor, bot):
+        monkeypatch.setattr("ergodiac.engine.supervisor.fence._systemctl", slow)
+        bot.end()
+        assert fact(supervisor, bot).kind == "limit_exceeded"
+        supervisor.stop(0)
+        assert asked == ["show", "show", "reset-failed"]
+        monkeypatch.undo()
+
+
+@fenced
 def test_a_bot_that_makes_programs_without_end_harms_nobody(fence):
     bomb = "import os\nwhile True:\n try: os.fork()\n except OSError: pass"
     with Running(fence, BotProgram(("python", "-c", bomb), HERE), odd("echo")) as (
