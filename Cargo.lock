@@ -177,6 +177,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ergodiac-native-supervisor"
+version = "0.0.0"
+dependencies = [
+ "proptest",
+]
+
+[[package]]
 name = "errno"
 version = "0.3.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
