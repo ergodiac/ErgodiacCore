@@ -5,16 +5,19 @@ the memory and the processes. The whole family can be paused and ended at once t
 are in `specs/supervisor/README.md`.
 """
 
+import errno
+import logging
 import os
 import posixpath
 import re
 import secrets
+import signal
 import subprocess
 import sys
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from functools import cached_property
 from importlib import import_module
 from pathlib import Path
@@ -35,6 +38,7 @@ from ergodiac.engine.supervisor.seccomp import make_filter
 
 __all__ = ["Fence", "FenceError", "python_folders"]
 
+_LOG = logging.getLogger(__name__)
 _GROUPS: Final = Path("/sys/fs/cgroup")
 _PROCESSORS: Final = Path("/sys/devices/system/cpu")
 _SLICE = "app.slice"
@@ -147,6 +151,18 @@ def _limit_files(soft: int, hard: int) -> tuple[str, str]:
     return "prlimit", f"--nofile={soft}:{hard}"
 
 
+def _kill_group(group: Path) -> None:
+    try:
+        number = os.open(group / "cgroup.kill", os.O_WRONLY)
+        try:
+            _ = os.write(number, b"1")
+        finally:
+            os.close(number)
+    except OSError as error:
+        if error.errno not in (errno.ENOENT, errno.ENODEV):
+            _LOG.warning("Could not end %s: %s", group.name, error)
+
+
 @final
 class _Fenced:
     """A bot behind the fence."""
@@ -163,34 +179,57 @@ class _Fenced:
         self._failed = False
         self._freezer: int | None = None
         self._closed = False
-        self._lock = threading.Lock()
+        # A signal may end the bot from inside a pause, in the thread that already holds the lock.
+        self._lock = threading.RLock()
+        self._stopped_launcher = False
+        self._pidfd: int | None = None
+        if sys.platform == "linux":
+            # The supervisor can collect the launcher as soon as this object is handed over.
+            with suppress(ProcessLookupError):
+                self._pidfd = os.pidfd_open(process.pid)
 
-    def _freeze(self, value: bytes) -> None:
+    def _freeze(self, value: bytes) -> bool:
+        """Write to the freezer, returning False only if the group is missing."""
         # The file stays open, as a bot is paused after each of its moves. The group goes when the
-        # last program ends, and the open file then leads to nothing.
-        with self._lock, suppress(OSError):
-            if self._closed:
-                return
+        # last program ends, and the open file then leads to nothing. The caller holds the lock.
+        try:
             if self._freezer is None:
                 self._freezer = os.open(self._group / "cgroup.freeze", os.O_WRONLY)
             _ = os.pwrite(self._freezer, value, 0)
+        except OSError as error:
+            if error.errno in (errno.ENOENT, errno.ENODEV):
+                return False
+            _LOG.warning("Could not write cgroup.freeze for %s: %s", self._group.name, error)
+        return True
+
+    def _signal_launcher(self, number: int) -> None:
+        if sys.platform == "linux" and self._pidfd is not None:
+            with suppress(ProcessLookupError):
+                signal.pidfd_send_signal(self._pidfd, number)
 
     def pause(self) -> None:
-        self._freeze(b"1")
+        with self._lock:
+            if not self._closed and not self._freeze(b"1"):
+                self._signal_launcher(signal.SIGSTOP)
+                self._stopped_launcher = True
+                # The scope may have appeared between looking for it and stopping the launcher.
+                _ = self._freeze(b"1")
 
     def resume(self) -> None:
-        self._freeze(b"0")
+        with self._lock:
+            if self._closed:
+                return
+            _ = self._freeze(b"0")
+            if self._stopped_launcher:
+                self._signal_launcher(signal.SIGCONT)
+                self._stopped_launcher = False
 
     def end(self) -> None:
-        if self.process.poll() is None:
-            self._forced = True
-            self.process.kill()
-        with suppress(OSError):  # The group goes when the last program ends.
-            number = os.open(self._group / "cgroup.kill", os.O_WRONLY)
-            try:
-                _ = os.write(number, b"1")
-            finally:
-                os.close(number)
+        with self._lock:
+            if not self._closed and self.process.poll() is None:
+                self._forced = True
+                self._signal_launcher(signal.SIGKILL)
+            _kill_group(self._group)
 
     def broken_limit(self) -> str | None:
         until = time.monotonic() + _PATIENCE
@@ -235,6 +274,9 @@ class _Fenced:
             if self._freezer is not None:
                 os.close(self._freezer)
                 self._freezer = None
+            if self._pidfd is not None:
+                os.close(self._pidfd)
+                self._pidfd = None
         if self._status >= 0:
             os.close(self._status)
             self._status = -1
@@ -249,9 +291,15 @@ def start_fenced(plan: Plan) -> Launched:
     if plan.group is None:
         message = "the fence needs a control group"
         raise ValueError(message)
+    group = Path(plan.group)
     try:
-        with spawn(plan) as (process, status):
-            return _Fenced(process, Path(plan.group), status)
+        with ExitStack() as cleanup, spawn(plan) as (process, status):
+            try:
+                return _Fenced(process, group, status)
+            except OSError:
+                # Kill the scope, if any, after spawn has collected the launcher.
+                _ = cleanup.callback(_kill_group, group)
+                raise
     except FileNotFoundError as error:
         message = f"the fence needs a program that is not installed: {error}"
         raise FenceError(message) from None
