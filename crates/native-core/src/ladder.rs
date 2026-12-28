@@ -1,17 +1,53 @@
-//! The arithmetic of a ladder: points and ratings.
+//! The arithmetic of a ladder: points, ratings, the leaderboard and pauses.
 //!
 //! The rules are in `specs/ladder/README.md`. The numbers in brackets are its sections.
 
+mod board;
+mod pause;
 mod points;
 mod rating;
 
+#[cfg(test)]
+mod board_tests;
 #[cfg(test)]
 mod tests;
 
 use std::fmt;
 
+pub use board::{Entry, Line, Status, leaderboard};
+pub use pause::must_pause;
 pub use points::{Ending, game_points, points, ranks};
 pub use rating::{GameResult, Rating, rating};
+
+/// The settings of a ladder (2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Settings {
+    /// The old versions of an entry weigh at most as much as so many games. At least 1.
+    pub old_games: usize,
+    /// With fewer games, a place is provisional.
+    pub provisional: usize,
+    /// So many failed starts in a row pause a bot.
+    pub failed_in_a_row: usize,
+    /// So many failed starts among the last [`failed_of`](Self::failed_of) games pause a bot.
+    pub failed: usize,
+    /// How many of the last games are looked at for [`failed`](Self::failed).
+    pub failed_of: usize,
+    /// How often a game is played again after a fault of the computer.
+    pub repeats: usize,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            old_games: 40,
+            provisional: 80,
+            failed_in_a_row: 3,
+            failed: 5,
+            failed_of: 20,
+            repeats: 2,
+        }
+    }
+}
 
 /// Why the ladder refused its input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,6 +65,8 @@ pub enum LadderError {
     NoOldGames,
     /// A result has fewer than 0 points, or more than the first place gives.
     WrongPoints,
+    /// Two entries on the ladder have the same name.
+    SameName,
 }
 
 impl fmt::Display for LadderError {
@@ -40,6 +78,7 @@ impl fmt::Display for LadderError {
             Self::WrongSeat => "a seat must be below the number of players",
             Self::NoOldGames => "old_games must be at least 1",
             Self::WrongPoints => "points must be from 0 to the number of players less 1",
+            Self::SameName => "two entries on a ladder cannot have the same name",
         })
     }
 }
