@@ -32,6 +32,8 @@ The match loop asks for the next fact about one bot, up to a deadline.
   program that starts the real bot must therefore wait for it.
 - A child can escape that and hold the output open, so the supervisor must not wait for the output to
   close.
+- If a signal ended the program, the code is the number of the signal below zero, such as `-9`. Behind the
+  fence it is 128 more than the number, such as `137`, because the fence passes it on in that way.
 
 ## The clock
 
@@ -62,6 +64,8 @@ Unless the game has `background_thinking`, a bot runs only while the engine wait
 
 - A bot is paused when it has sent `ready`, when its answer has ended a request, and at its deadline.
 - It goes on just before the clock of its next request starts, and when the match ends.
+- A pause must never silently do nothing. If a bot was only just started and cannot be paused yet, it must be
+  paused as soon as it can be, unless it has been told to go on by then.
 - The supervisor must be able to end a paused bot, and must keep its other promises for it.
 - What the engine writes meanwhile waits until the bot goes on.
 
@@ -161,6 +165,10 @@ be used for a ranked match. The supervisor cannot find that out.
 3. End it by force, with all its children. This step is also done if the bot exited by itself, because
    it may have left children.
 
+When the bot has ended and its children have been ended, the supervisor must send no signal to its process
+or its process group any more, not even to pause it. Nobody is left there, and the system may give the number
+to a program that is not a bot.
+
 A bot that broke a limit, sent `error` or did not start is ended by force at once. When the match is
 over, no process of any bot may be left, except where the table below says so. This must also hold if
 the match fails.
@@ -168,7 +176,8 @@ the match fails.
 ## What each system enforces
 
 The supervisor must report which of these hold in this match, from a test and not from the name of the
-system. The replay's header records it.
+system. The replay's header records it. The same report has `implementation`, a short name for the version of
+the supervisor that ran, such as `"python"`. Each version has its own.
 
 | | Linux with the fence | Linux without it | Windows | macOS |
 |---|---|---|---|---|
