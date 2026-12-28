@@ -50,6 +50,11 @@ rank `r`, each gets `n - r - (k - 1) / 2`.
 | It is `void`, with a fault that has a seat: this bot did not start | Each player with such a fault gets 0 points. The others get no result |
 | It is `void` for any other reason | Nobody |
 
+3.4 The organiser may **strike out** a game, for example if somebody has tampered with the computer
+that played it. Then nobody has a result from it, and it does not count for 7.1. The block goes on as
+if it had not been struck, and the game is not played again. Its players now have fewer results, so
+6.1 prefers them from the next round on. A pause that it caused stays until 7.2 ends it.
+
 ## 4. The rating
 
 4.1 The rating of an entry is its average number of points, over all of its results.
