@@ -7,6 +7,7 @@ are in `specs/supervisor/README.md`.
 
 import os
 import posixpath
+import re
 import secrets
 import subprocess
 import sys
@@ -64,6 +65,9 @@ _OPEN_FILES = 1024
 
 # How long systemd may take to say why a scope ended. It was up to 0.8 s when a limit was broken.
 _PATIENCE = 3.0
+
+# The first version of systemd that can be told to leave a command as it is.
+_CAN_KEEP_WORDS = 254
 
 
 class FenceError(OSError):
@@ -312,6 +316,15 @@ class Fence:
             raise FenceError(message)
         return _GROUPS / group.strip("/") / _SLICE
 
+    @cached_property
+    def _as_written(self) -> tuple[str, ...]:
+        """Keep `systemd-run` from filling in `$NAME` in a bot's command, as new versions do."""
+        version = re.search(r"\d+", _systemctl("--version"))
+        # Older versions do not know the option, and leave the command as it is.
+        return (
+            ("--expand-environment=no",) if version and int(version[0]) >= _CAN_KEEP_WORDS else ()
+        )
+
     def _options(self, folder: Path) -> Iterable[str]:
         names = ("user", "pid", "ipc", "uts", "cgroup", "net")
         yield from (f"--unshare-{name}" for name in names)
@@ -368,6 +381,7 @@ class Fence:
                 *_limit_files(most, most),
                 "--core=0:0",
                 *("systemd-run", "--user", "--scope", "--quiet"),
+                *self._as_written,
                 *(f"--unit={unit}", f"--slice={_SLICE}"),
                 *(word for bound in bounds for word in ("-p", bound)),
                 *("--", *_limit_files(fewer, fewer), "bwrap"),
