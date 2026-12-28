@@ -10,6 +10,7 @@ import posixpath
 import secrets
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Iterable, Mapping, Sequence
 from contextlib import suppress
@@ -164,26 +165,36 @@ class _Fenced:
         self._status = status
         self._forced = False
         self._failed = False
+        self._freezer: int | None = None
+        self._closed = False
+        self._lock = threading.Lock()
 
-    def _write(self, name: str, value: bytes) -> None:
-        with suppress(FileNotFoundError, OSError):  # The group goes when the last program ends.
-            number = os.open(self._group / name, os.O_WRONLY)
-            try:
-                _ = os.write(number, value)
-            finally:
-                os.close(number)
+    def _freeze(self, value: bytes) -> None:
+        # The file stays open, as a bot is paused after each of its moves. The group goes when the
+        # last program ends, and the open file then leads to nothing.
+        with self._lock, suppress(OSError):
+            if self._closed:
+                return
+            if self._freezer is None:
+                self._freezer = os.open(self._group / "cgroup.freeze", os.O_WRONLY)
+            _ = os.pwrite(self._freezer, value, 0)
 
     def pause(self) -> None:
-        self._write("cgroup.freeze", b"1")
+        self._freeze(b"1")
 
     def resume(self) -> None:
-        self._write("cgroup.freeze", b"0")
+        self._freeze(b"0")
 
     def end(self) -> None:
         if self.process.poll() is None:
             self._forced = True
             self.process.kill()
-        self._write("cgroup.kill", b"1")
+        with suppress(OSError):  # The group goes when the last program ends.
+            number = os.open(self._group / "cgroup.kill", os.O_WRONLY)
+            try:
+                _ = os.write(number, b"1")
+            finally:
+                os.close(number)
 
     def broken_limit(self) -> str | None:
         until = time.monotonic() + _PATIENCE
@@ -221,6 +232,11 @@ class _Fenced:
         return None
 
     def close(self) -> None:
+        with self._lock:
+            self._closed = True
+            if self._freezer is not None:
+                os.close(self._freezer)
+                self._freezer = None
         if self._status >= 0:
             os.close(self._status)
             self._status = -1
