@@ -95,6 +95,13 @@ class GameResult(OutputModel):
             return ()
         return tuple(sorted({f.seat for f in self.result.faults if f.seat is not None}))
 
+    @property
+    def host_failed(self) -> bool:
+        """Whether the computer failed, and neither a bot nor the game."""
+        return self.result.status != "completed" and any(
+            fault.code == "host_fault" for fault in self.result.faults
+        )
+
 
 def points(game: GameResult) -> dict[int, float]:
     """Return the points for one game, for each seat that gets a result (section 3).
