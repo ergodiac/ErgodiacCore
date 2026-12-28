@@ -194,16 +194,18 @@ class _Fenced:
 
     def broken_limit(self) -> str | None:
         until = time.monotonic() + _PATIENCE
+        limit = None
         while time.monotonic() < until:
             answer = _systemctl("show", self._group.name, "-p", "ActiveState", "-p", "Result")
             facts = dict(line.split("=", 1) for line in answer.splitlines() if "=" in line)
             self._failed = facts.get("ActiveState") == "failed"
             if facts.get("Result") == "oom-kill":
-                return "it used too much memory"
+                # The reason can come before the end. `close` can only make systemd forget the end.
+                limit = "it used too much memory"
             if self._failed or facts.get("ActiveState") == "inactive":
-                return None
+                break
             time.sleep(0.01)
-        return None
+        return limit
 
     def not_started(self, log: bytes) -> tuple[str, bool] | None:
         # `bwrap` writes how the program ended only if the program was there and ran.

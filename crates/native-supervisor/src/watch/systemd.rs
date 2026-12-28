@@ -212,13 +212,11 @@ fn broken_limit(plan: &mut Plan, unit: &OsStr) -> Result<bool, String> {
         if answer.failed {
             let _ = systemctl(plan, &["reset-failed".as_ref(), unit], until);
         }
-        if answer.oom || answer.final_state || now() >= retry_until {
+        // The reason can come before the end, and systemd can only be made to forget the end.
+        if answer.final_state || now() >= retry_until {
             return Ok(answer.oom);
         }
         thread::sleep(remaining(retry_until).min(RETRY));
-        if now() >= retry_until {
-            return Ok(false);
-        }
     }
 }
 
