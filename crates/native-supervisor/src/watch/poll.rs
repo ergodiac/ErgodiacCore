@@ -3,7 +3,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use rustix::event::{PollFd, PollFlags, Timespec};
 use rustix::io::{Errno, read, write};
 
-use super::{Shared, Watched, now, remaining, systemd::exit_reason};
+use super::{Shared, Watched, copies, now, remaining, systemd::exit_reason};
 use crate::facts::Kind;
 
 pub(super) const PATIENCE: i64 = 500_000_000;
@@ -84,7 +84,11 @@ fn run(shared: &Shared) -> rustix::io::Result<()> {
                     files.push((seat, pipe, fd.clone()));
                 }
             }
-            until = until.into_iter().chain(bot.patience).min();
+            until = until
+                .into_iter()
+                .chain(bot.patience)
+                .chain(copy_deadline(bot))
+                .min();
         }
         shared.notify(&mut state, count);
         if closing && !state.bots.iter().any(Watched::live) {
@@ -126,13 +130,7 @@ fn run(shared: &Shared) -> rustix::io::Result<()> {
             let before = bot.record.fact_count();
             let ending = bot.record.ending();
             match pipe {
-                Pipe::Exit => {
-                    bot.record.mark_ending(now());
-                    bot.end(&shared.wake);
-                    bot.exit = None;
-                    bot.close_input();
-                    bot.patience = Some(now() + PATIENCE);
-                }
+                Pipe::Exit => observe_exit(shared, bot),
                 Pipe::Input => write_input(bot),
                 Pipe::Output | Pipe::Error => read_output(shared, bot, *pipe, fd, &mut chunk),
             }
@@ -143,8 +141,37 @@ fn run(shared: &Shared) -> rustix::io::Result<()> {
     }
 }
 
+fn observe_exit(shared: &Shared, bot: &mut Watched) {
+    let at = now();
+    bot.record.mark_ending(at);
+    if let Some(copy) = &mut bot.copy {
+        copy.mark_exit(at);
+    }
+    bot.end(&shared.wake);
+    bot.exit = None;
+    bot.close_input();
+    bot.patience = Some(at + PATIENCE);
+}
+
+pub(super) fn still_running(bot: &Watched) -> bool {
+    bot.exit.as_ref().is_some_and(|fd| {
+        let mut fds = [PollFd::new(fd, PollFlags::IN)];
+        let ready =
+            rustix::io::retry_on_intr(|| rustix::event::poll(&mut fds, Some(&Timespec::default())));
+        !matches!(ready, Ok(count) if count > 0)
+    })
+}
+
+fn copy_deadline(bot: &Watched) -> Option<i64> {
+    bot.copy.as_ref().and_then(copies::Copy::deadline)
+}
+
 fn advance(shared: &Shared, bot: &mut Watched) {
-    if bot.patience.is_some_and(|at| now() >= at) {
+    let time = now();
+    if copy_deadline(bot).is_some_and(|at| time >= at) {
+        copies::failed(bot, shared, copies::STALLED);
+    }
+    if bot.patience.is_some_and(|at| time >= at) {
         bot.patience = None;
         if bot.exit.is_some() {
             bot.end(&shared.wake);
@@ -153,7 +180,7 @@ fn advance(shared: &Shared, bot: &mut Watched) {
             bot.error = None;
         }
     }
-    if bot.exit.is_some() || bot.output.is_some() || bot.error.is_some() {
+    if bot.exit.is_some() || bot.output.is_some() || bot.error.is_some() || bot.copy_pending() {
         return;
     }
     let at = bot.record.ending().unwrap_or_else(now);
@@ -198,6 +225,9 @@ fn read_output(
     chunk: &mut [u8],
 ) {
     let output = matches!(pipe, Pipe::Output);
+    if output && bot.output.is_none() {
+        return;
+    }
     match read(fd, &mut *chunk) {
         Ok(size @ 1..) if output => {
             // Take the time after the read and under the lock that orders the facts.

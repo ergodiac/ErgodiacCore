@@ -3,6 +3,7 @@
 use std::collections::VecDeque;
 use std::io;
 use std::os::fd::OwnedFd;
+use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -15,6 +16,7 @@ use crate::facts::{Fact, Kind};
 use crate::program::{Pipes, Plan, Program};
 use crate::record::Record;
 
+mod copies;
 mod poll;
 mod systemd;
 use systemd::Fenced;
@@ -27,6 +29,7 @@ mod tests;
 pub struct Match {
     shared: Arc<Shared>,
     watcher: Option<JoinHandle<()>>,
+    writer: Option<JoinHandle<()>>,
     forced: Vec<bool>,
 }
 
@@ -56,6 +59,7 @@ struct State {
     changes: u64,
     closing: bool,
     bots: Vec<Watched>,
+    copies: Option<std::sync::mpsc::Sender<copies::Job>>,
 }
 
 #[derive(Debug, Default)]
@@ -67,7 +71,8 @@ struct Watched {
     input: Option<Arc<OwnedFd>>,
     output: Option<Arc<OwnedFd>>,
     error: Option<Arc<OwnedFd>>,
-    pending: VecDeque<Vec<u8>>,
+    pending: VecDeque<Arc<Vec<u8>>>,
+    copy: Option<copies::Copy>,
     offset: usize,
     patience: Option<i64>,
 }
@@ -92,6 +97,7 @@ impl Match {
         Ok(Self {
             shared,
             watcher: Some(watcher),
+            writer: None,
             forced: Vec::new(),
         })
     }
@@ -101,38 +107,76 @@ impl Match {
     /// # Errors
     /// Returns an error if the match is stopping or has stopped.
     pub fn start(&mut self, plan: &Plan) -> io::Result<Bot> {
+        self.start_bot(plan, None)
+    }
+
+    /// Start a bot and keep a copy of the bytes it is sent in a new file.
+    ///
+    /// # Errors
+    /// Returns an error if the match is stopping or has stopped. A failure to open
+    /// the copy or to start the program is reported as a fact.
+    pub fn start_with_copy(&mut self, plan: &Plan, path: &Path) -> io::Result<Bot> {
+        self.start_bot(plan, Some(path))
+    }
+
+    fn start_bot(&mut self, plan: &Plan, path: Option<&Path>) -> io::Result<Bot> {
         if self.shared.lock().closing {
             return Err(io::Error::other("the supervisor has stopped"));
         }
+        let prepared = path
+            .map(|path| {
+                let name = path.file_name().unwrap_or_default().to_owned();
+                self.open_copy(path)
+                    .map(|file| (file, name.clone()))
+                    .map_err(|error| copies::message(&name, &os_message(&error)))
+            })
+            .transpose();
         let started = now();
         let mut bot = Watched::default();
-        match launch(plan) {
-            Ok((
-                program,
-                Pipes {
-                    input,
-                    output,
-                    error,
-                },
-                exit,
-            )) => {
-                if let Some(unit) = plan.group.as_deref().and_then(std::path::Path::file_name) {
-                    bot.fenced = Some(Fenced::new(program, plan, unit));
-                } else {
-                    bot.program = Some(program);
+        let mut copy_file = None;
+        match prepared {
+            Ok(copy) => match launch(plan) {
+                Ok((
+                    program,
+                    Pipes {
+                        input,
+                        output,
+                        error,
+                    },
+                    exit,
+                )) => {
+                    if let Some(unit) = plan.group.as_deref().and_then(std::path::Path::file_name) {
+                        bot.fenced = Some(Fenced::new(program, plan, unit));
+                    } else {
+                        bot.program = Some(program);
+                    }
+                    bot.exit = Some(Arc::new(exit));
+                    bot.input = Some(Arc::new(input));
+                    bot.output = Some(Arc::new(output));
+                    bot.error = Some(Arc::new(error));
+                    copy_file = copy;
                 }
-                bot.exit = Some(Arc::new(exit));
-                bot.input = Some(Arc::new(input));
-                bot.output = Some(Arc::new(output));
-                bot.error = Some(Arc::new(error));
-            }
-            Err(error) => {
-                bot.record.finish(
-                    Kind::NotStarted,
-                    now(),
-                    os_message(&error),
-                    own_fault(&error),
-                );
+                Err(error) => {
+                    bot.record.finish(
+                        Kind::NotStarted,
+                        now(),
+                        os_message(&error),
+                        own_fault(&error),
+                    );
+                }
+            },
+            Err(message) => bot
+                .record
+                .finish(Kind::SupervisorFailed, now(), message, false),
+        }
+        let (seat, queue) = {
+            let state = self.shared.lock();
+            (state.bots.len(), state.copies.clone())
+        };
+        if let Some((file, name)) = copy_file {
+            bot.copy = Some(copies::Copy::new(name));
+            if queue.is_none_or(|queue| queue.send(copies::Job::Open(seat, file)).is_err()) {
+                copies::failed(&mut bot, &self.shared, "the copy writer stopped");
             }
         }
         let mut state = self.shared.lock();
@@ -140,7 +184,6 @@ impl Match {
             drop(state);
             return Err(io::Error::other("the supervisor has stopped"));
         }
-        let seat = state.bots.len();
         let group = bot.fenced.as_ref().and_then(|_| plan.group.clone());
         self.shared.notify(&mut state, bot.record.fact_count());
         state.bots.push(bot);
@@ -151,6 +194,16 @@ impl Match {
             group,
             started,
         })
+    }
+
+    fn open_copy(&mut self, path: &Path) -> io::Result<std::fs::File> {
+        let file = copies::open(path)?;
+        if self.writer.is_none() {
+            let (queue, writer) = copies::start(&self.shared)?;
+            self.shared.lock().copies = Some(queue);
+            self.writer = Some(writer);
+        }
+        Ok(file)
     }
 
     /// The time on `CLOCK_MONOTONIC`, in nanoseconds.
@@ -169,7 +222,7 @@ impl Match {
     }
 
     /// Close input after the queued bytes, then stop the remaining bots after a shared grace.
-    /// Return which bots were still outstanding at the end of the grace.
+    /// Return which bots were still running at the end of the grace.
     pub fn stop(&mut self, grace: Duration) -> &[bool] {
         if let Some(watcher) = self.watcher.take() {
             let seats = self.shared.lock().bots.len();
@@ -178,18 +231,37 @@ impl Match {
                     .shared
                     .control(seat, |program| program.map_or(Ok(()), Program::resume));
             }
-            self.shared.lock().closing = true;
+            {
+                let mut state = self.shared.lock();
+                state.closing = true;
+                state.copies = None;
+            }
             self.shared.wake();
             self.shared
                 .wait_until(after(grace), |state| state.bots.iter().any(Watched::live));
             let mut state = self.shared.lock();
-            self.forced = state.bots.iter().map(Watched::live).collect();
-            for bot in &mut state.bots {
-                bot.end(&self.shared.wake);
+            self.forced = state.bots.iter().map(poll::still_running).collect();
+            for (bot, forced) in state.bots.iter_mut().zip(&self.forced) {
+                if *forced {
+                    bot.end(&self.shared.wake);
+                }
             }
             drop(state);
             self.shared.wake();
             let until = after(Duration::from_secs(6));
+            if let Some(writer) = self.writer.take() {
+                join_until(writer, after(Duration::from_secs(5)));
+                let mut state = self.shared.lock();
+                let changed = state
+                    .bots
+                    .iter_mut()
+                    .filter(|bot| bot.copy_pending())
+                    .map(|bot| copies::failed(bot, &self.shared, copies::STALLED))
+                    .sum();
+                self.shared.notify(&mut state, changed);
+                drop(state);
+                self.shared.wake();
+            }
             join_until(watcher, until);
             let helpers: Vec<_> = self
                 .shared
@@ -215,19 +287,36 @@ impl Drop for Match {
 impl Bot {
     /// Queue bytes for the bot. Allow another line if these bytes ask for one.
     pub fn send(&self, bytes: Vec<u8>, asks: bool) {
+        let bytes = Arc::new(bytes);
         let mut state = self.shared.lock();
         if state.closing {
             return;
         }
-        let bot = &mut state.bots[self.seat];
-        if !bot.live() {
+        let State { bots, copies, .. } = &mut *state;
+        let bot = &mut bots[self.seat];
+        if bot.exit.is_none() {
             return;
         }
         if asks {
             bot.record.asked();
         }
         bot.record.sent(bytes.len());
-        if bot.input.is_some() && !bytes.is_empty() {
+        if bytes.is_empty() {
+            return;
+        }
+        if let (Some(copy), Some(queue)) = (&mut bot.copy, copies) {
+            if queue
+                .send(copies::Job::Write(self.seat, Arc::clone(&bytes)))
+                .is_err()
+            {
+                let changed = copies::failed(bot, &self.shared, "the copy writer stopped");
+                self.shared.notify(&mut state, changed);
+                self.shared.wake();
+                return;
+            }
+            copy.pending += 1;
+        }
+        if bot.input.is_some() {
             bot.pending.push_back(bytes);
             self.shared.wake();
         }
@@ -352,6 +441,10 @@ impl Watched {
         if let Some(fenced) = &mut self.fenced {
             fenced.end(wake, self.exit.as_deref());
         }
+    }
+
+    fn copy_pending(&self) -> bool {
+        self.copy.as_ref().is_some_and(|copy| copy.pending != 0)
     }
 
     fn close_input(&mut self) {
