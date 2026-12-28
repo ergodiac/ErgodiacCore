@@ -53,11 +53,18 @@ elif mode == "delay":
     for line in sys.stdin.buffer:
         time.sleep(float(sys.argv[2]))
         output.write(line)
+elif mode == "clock":
+    for _ in sys.stdin.buffer:
+        time.sleep(float(sys.argv[2]))
+        say(b"%d" % time.perf_counter_ns())
 elif mode == "silent":
     read_on()
 elif mode == "exit":
     say(b"bye")
     sys.exit(int(sys.argv[2]))
+elif mode == "signal":
+    say(b"bye")
+    os.kill(os.getpid(), int(sys.argv[2]))
 elif mode == "half":
     output.write(b"half a line")
     read_on()

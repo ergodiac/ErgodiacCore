@@ -11,9 +11,9 @@ from pathlib import Path
 
 import pytest
 from take_stones import TakeStones
-from test_fence import fenced
+from test_fence import Running, fenced
 from test_run import read, request
-from test_supervisor import LAUNCHER, SOON
+from test_supervisor import LAUNCHER, fact
 
 from ergodiac.core.local import connect
 from ergodiac.engine import run_match
@@ -56,17 +56,16 @@ def folder(tmp_path):
     return place
 
 
-def ask(launcher, code, folder, packages):
+def ask(launcher, code, folder, packages=None):
     """Run some code as a bot, and return the JSON that it writes."""
-    program = BotProgram(("python", "-c", code), folder, read_packages(packages).folder)
-    launched = launcher.launch(program, LIMITS, 0)
-    try:
-        output, log = launched.process.communicate(timeout=SOON / 1000)
-    finally:
-        launched.end()
-        launched.close()
-    assert output, log.decode()
-    return json.loads(output)
+    program = BotProgram(("python", "-c", code), folder)
+    offered = packages and read_packages(packages)
+    with Running(launcher, program, packages=offered) as (supervisor, bot):
+        lines = []
+        while (found := fact(supervisor, bot)).kind == "reply":
+            lines.append(found.line)
+        assert lines, (found, bot.take_log())
+        return json.loads(b"\n".join(lines))
 
 
 # Bots use them.
@@ -168,11 +167,7 @@ print(json.dumps({{
 def test_the_import_path_is_the_only_new_setting(packages):
     code = "import json, os; print(json.dumps(dict(os.environ)))"
     found = ask(Fence(), code, HERE, packages)
-    without = Fence().launch(BotProgram(("python", "-c", code), HERE), LIMITS, 0)
-    output, _ = without.process.communicate(timeout=SOON / 1000)
-    without.end()
-    without.close()
-    assert found == json.loads(output) | {"PYTHONPATH": "/packages"}
+    assert found == ask(Fence(), code, HERE) | {"PYTHONPATH": "/packages"}
 
 
 # Folders that are refused.
