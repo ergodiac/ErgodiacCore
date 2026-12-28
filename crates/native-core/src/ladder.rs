@@ -1,4 +1,4 @@
-//! The arithmetic of a ladder: points, ratings, the leaderboard and pauses.
+//! The arithmetic of a ladder: points, ratings, the leaderboard, rounds and pauses.
 //!
 //! The rules are in `specs/ladder/README.md`. The numbers in brackets are its sections.
 
@@ -6,9 +6,12 @@ mod board;
 mod pause;
 mod points;
 mod rating;
+mod round;
 
 #[cfg(test)]
 mod board_tests;
+#[cfg(test)]
+mod round_tests;
 #[cfg(test)]
 mod tests;
 
@@ -18,6 +21,10 @@ pub use board::{Entry, Line, Status, leaderboard};
 pub use pause::must_pause;
 pub use points::{Ending, game_points, points, ranks};
 pub use rating::{GameResult, Rating, rating};
+pub use round::{next_game, round, seats};
+
+use crate::random::RandomError;
+use crate::seeds::SeedError;
 
 /// The settings of a ladder (2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,6 +74,14 @@ pub enum LadderError {
     WrongPoints,
     /// Two entries on the ladder have the same name.
     SameName,
+    /// The rounds are counted from 1.
+    NoRound,
+    /// A game was played after the end of its block.
+    BlockOver,
+    /// The stream of a round was refused.
+    Stream(SeedError),
+    /// A shuffle was refused.
+    Random(RandomError),
 }
 
 impl fmt::Display for LadderError {
@@ -79,11 +94,27 @@ impl fmt::Display for LadderError {
             Self::NoOldGames => "old_games must be at least 1",
             Self::WrongPoints => "points must be from 0 to the number of players less 1",
             Self::SameName => "two entries on a ladder cannot have the same name",
+            Self::NoRound => "the rounds are counted from 1",
+            Self::BlockOver => "a game was played after the end of its block",
+            Self::Stream(error) => return error.fmt(f),
+            Self::Random(error) => return error.fmt(f),
         })
     }
 }
 
 impl std::error::Error for LadderError {}
+
+impl From<SeedError> for LadderError {
+    fn from(error: SeedError) -> Self {
+        Self::Stream(error)
+    }
+}
+
+impl From<RandomError> for LadderError {
+    fn from(error: RandomError) -> Self {
+        Self::Random(error)
+    }
+}
 
 const fn check_players(players: usize) -> Result<(), LadderError> {
     if players < 2 {
