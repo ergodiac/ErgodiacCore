@@ -137,10 +137,6 @@ def test_a_paused_bot_can_be_ended(fence):
 
 
 @fenced
-@pytest.mark.xfail(
-    strict=False,  # On a busy machine, the group may exist by the time of the pause.
-    reason="the Python version loses a pause that comes before the bot has its group",
-)
 def test_a_pause_right_after_the_start_holds(fence):
     with Running(fence, odd("echo")) as (supervisor, bot):
         bot.pause()
