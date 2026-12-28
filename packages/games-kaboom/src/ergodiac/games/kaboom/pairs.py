@@ -73,7 +73,8 @@ def _round(match: Match, turn: Turn, placed: list[Placed]) -> Generator[dict[int
     for place in paired:
         _ = match.table.take(place)
     yield from _give(match, owed)
-    for seat in sorted(turn.faults):
+    # One slow answer is one fault, however many rounds the bot misses with it (8.1).
+    for seat in sorted(turn.faults.keys() - turn.busy):
         match.pair_faults[seat] += 1
         if match.pair_faults[seat] % match.config.faults_per_card == 0:
             penalties.append((seat, "fault"))

@@ -64,7 +64,8 @@ def _one_turn(match: Match) -> Part:
     placed: list[Placed] = []
     if action is None:
         match.place(me, card, "pass")
-        match.penalty(me, "pass")
+        if me not in turn.busy:  # One slow answer costs one penalty (8.1).
+            match.penalty(me, "pass")
     elif action["kind"] == "place":
         match.place(me, card, "play")
         placed.append((me, card))
