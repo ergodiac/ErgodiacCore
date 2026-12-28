@@ -2,6 +2,8 @@
 
 pub mod facts;
 pub mod lines;
+#[cfg(target_os = "linux")]
+pub mod program;
 pub mod record;
 
 #[cfg(test)]
