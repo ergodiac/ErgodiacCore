@@ -6,10 +6,10 @@ The rules are in `specs/replay/README.md`.
 import hashlib
 import json
 import os
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
 
-__all__ = ["BotFilesError", "bot_files", "bot_hash"]
+__all__ = ["BotFilesError", "bot_files", "bot_hash", "bot_hash_of_digests"]
 
 _LEFT_OUT = frozenset({"__pycache__", "matches"})
 
@@ -20,6 +20,13 @@ class BotFilesError(ValueError):
 
 def _is_left_out(name: str, *, folder: bool) -> bool:
     return name.startswith(".") or (folder and name in _LEFT_OUT)
+
+
+def _is_path_left_out(parts: Sequence[str]) -> bool:
+    last = len(parts) - 1
+    return any(
+        name != ".." and _is_left_out(name, folder=index < last) for index, name in enumerate(parts)
+    )
 
 
 def bot_files(folder: Path) -> dict[str, Path]:
@@ -79,24 +86,57 @@ def bot_hash(command: Sequence[str], files: dict[str, Path]) -> str:
         BotFilesError: If the command names a file that was left out.
         OSError: If a file cannot be read.
     """
+    digests: dict[str, str] = {}
+    for name, path in files.items():
+        with path.open("rb") as file:
+            digests[name] = hashlib.file_digest(file, "sha256").hexdigest()
+    return _hash(command, digests)
+
+
+def bot_hash_of_digests(command: Sequence[str], digests: Mapping[str, str]) -> str:
+    """Calculate the hash of a bot whose files are not in a folder, such as those of an archive.
+
+    It is the hash that `bot_hash` gives once the files are in a folder.
+
+    Args:
+        command: The command that starts the bot. A path inside its folder is relative to it.
+        digests: The SHA-256 of each file as 64 lower-case hexadecimal digits, by its path from the
+            folder with `/` between the parts. What `bot_files` leaves out may be here, and does
+            not count.
+
+    Returns:
+        The hash, as 64 lower-case hexadecimal digits.
+
+    Raises:
+        BotFilesError: If the command names a file that was left out, or a path is not one of a
+            file inside the folder.
+    """
+    counted: dict[str, str] = {}
+    for name, digest in digests.items():
+        parts = name.split("/")
+        if not {"", ".", ".."}.isdisjoint(parts) or "\0" in name:
+            message = f"{name!a} is not the path of a file inside the bot's folder"
+            raise BotFilesError(message)
+        if not _is_path_left_out(parts):
+            counted[name] = digest
+    try:
+        ordered = sorted(counted.items(), key=lambda item: item[0].encode())
+    except UnicodeEncodeError as error:
+        message = f"the name {error.object!a} is not UTF-8"
+        raise BotFilesError(message) from None
+    return _hash(command, dict(ordered))
+
+
+def _hash(command: Sequence[str], digests: Mapping[str, str]) -> str:
+    """Hash the command and the files, which are in the right order already."""
     for part in command:
         parts = PurePosixPath(part.replace("\\", "/")).parts
         # A program of the system, such as /home/me/.venv/bin/python, is not one of the bot's files.
         inside = bool(parts) and not (parts[0] == "/" or parts[0].endswith(":"))
-        last = len(parts) - 1
-        if (
-            inside
-            and part not in files
-            and any(
-                name != ".." and _is_left_out(name, folder=index < last)
-                for index, name in enumerate(parts)
-            )
-        ):
+        if inside and part not in digests and _is_path_left_out(parts):
             message = f"the command uses {part!a}, which is not counted as one of the bot's files"
             raise BotFilesError(message)
     text = hashlib.sha256(json.dumps(list(command), separators=(",", ":")).encode() + b"\n")
-    for name, path in files.items():
-        with path.open("rb") as file:
-            digest = hashlib.file_digest(file, "sha256").hexdigest()
+    for name, digest in digests.items():
         text.update(f"{name}\0{digest}\n".encode())
     return text.hexdigest()
