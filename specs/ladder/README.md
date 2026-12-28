@@ -92,9 +92,16 @@ With one block there is no range: `low` is 0 and `high` is `n - 1`.
 4.6 **The same bits.** All numbers are 64-bit floating-point numbers. Within an entry, the blocks are
 taken in the order of their numbers, and the games of a block in the order in which they were
 played. Each sum starts at 0 and adds one value after another, without any correction of
-rounding. `P(b)` and `W(b)` are summed first,
-and the rating is the sum of the `P(b)` divided by the sum of the `W(b)`. In the error, the sum is
-multiplied by `B`, then divided by `B - 1`, and then the root is taken.
+rounding.
+
+The rating is calculated from the points without their weights, whose sums are exact. Let `O` be the
+sum of the points of the `o` old results, and `N` that of the `c` results of the current version. If
+`o` is more than `old_games`, the rating is `(old_games × O / o + N) / (old_games + c)`, and
+otherwise `(O + N) / (o + c)`, from left to right. So a rating is never more than `n - 1`, and two
+entries that always get the same points have equal ratings, whatever their weights are.
+
+For the error, `P(b)` and `W(b)` are summed first, with the weights, and then the `W(b)`. The sum of
+the squares is multiplied by `B`, then divided by `B - 1`, and then the root is taken.
 
 ## 5. The leaderboard
 

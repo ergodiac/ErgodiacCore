@@ -66,13 +66,30 @@ def _add(numbers: Iterable[float]) -> float:
     return total
 
 
-def rate(blocks: Sequence[Sequence[tuple[float, float]]], most: float) -> Rating:
+def _average(results: Sequence[tuple[bool, float]], old_games: int) -> float:
+    """Return the rating itself (4.6). The sums of the points are exact, in any order.
+
+    Args:
+        results: For each result, whether the version is the current one, and the points.
+        old_games: See `LadderRules`.
+    """
+    old = [gain for is_current, gain in results if not is_current]
+    new = [gain for is_current, gain in results if is_current]
+    if len(old) > old_games:
+        return (old_games * _add(old) / len(old) + _add(new)) / (old_games + len(new))
+    return (_add(old) + _add(new)) / len(results)
+
+
+def rate(
+    blocks: Sequence[Sequence[tuple[float, float]]], most: float, average: float | None = None
+) -> Rating:
     """Rate one entry from its results.
 
     Args:
         blocks: For each block, the weight and the points of each result, in the order of play.
             No block may be empty, and there must be at least one.
         most: The most points that a game can give.
+        average: The rating itself, if it is known without the rounding of the weights.
 
     Returns:
         The rating.
@@ -80,7 +97,7 @@ def rate(blocks: Sequence[Sequence[tuple[float, float]]], most: float) -> Rating
     weights = [_add(weight for weight, _ in block) for block in blocks]
     earned = [_add(weight * gain for weight, gain in block) for block in blocks]
     weight = _add(weights)
-    value = _add(earned) / weight
+    value = _add(earned) / weight if average is None else average
     if len(blocks) < 2:  # noqa: PLR2004  # reason: one block says nothing about luck
         return Rating(value, 0.0, most)
     squares = 0.0
@@ -127,7 +144,8 @@ def leaderboard(
             [(1.0 if is_current else weight, gain) for is_current, gain in blocks[number]]
             for number in sorted(blocks)
         ]
-        rated.append((present[name], rate(weighed, most), len(results), current))
+        rating = rate(weighed, most, _average(results, rules.old_games))
+        rated.append((present[name], rating, len(results), current))
     rated.sort(key=lambda one: (-one[1].value, one[0].name))
     return tuple(
         Line(
