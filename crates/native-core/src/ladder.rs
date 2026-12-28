@@ -14,6 +14,8 @@ mod board_tests;
 mod round_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod vector_tests;
 
 use std::fmt;
 

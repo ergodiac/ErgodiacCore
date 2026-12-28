@@ -165,3 +165,24 @@ if its last `failed_in_a_row` results are all failed starts, or if at least `fai
 only results that come later count for 7.1.
 
 7.3 A pause takes nothing away. Its results still count, and it stays on the leaderboard.
+
+## 8. Test vectors
+
+`vectors.json` holds expected values. Every version must give the same ones, and the tests of each
+version read this file. The Python version wrote it from ladders made at random. The Rust version was
+written from these rules alone, by somebody who had not seen the Python version, and gives the same
+values. If the two ever differ, the rules decide and not the file.
+
+| Part | What it holds |
+|---|---|
+| `ladders` | Entries and games, with the leaderboard and the tables of one round. `rating`, `low` and `high` are the 16 hexadecimal digits of the 64 bits of the number. Each byte of the master seed is `seed_byte` |
+| `blocks` | How each game of a block ended, and the numbers of the games that were played |
+| `pauses` | For the results of one version, the oldest first, whether the bot did not start (`1`), and whether it is paused |
+
+A game has one of these endings:
+
+| Ending | Meaning |
+|---|---|
+| `ranks`, or `scores` with `higher_score_wins` | It is completed |
+| `did_not_start` | The bots in these seats did not start. There may be a fault of the computer as well |
+| `game_error`, `host_fault` | Only the game or only the computer failed |
