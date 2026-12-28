@@ -250,7 +250,9 @@ impl Match {
             }
             drop(state);
             self.shared.wake();
-            let until = after(Duration::from_secs(6));
+            // The fence can spend three seconds each on the reason and on forgetting a failed
+            // scope, then half a second waiting for the launcher to end.
+            let until = after(Duration::from_secs(7));
             if let Some(writer) = self.writer.take() {
                 join_until(writer, after(Duration::from_secs(5)));
                 let mut state = self.shared.lock();

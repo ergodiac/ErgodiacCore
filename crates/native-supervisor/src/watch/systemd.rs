@@ -196,8 +196,9 @@ fn interpret(text: &str) -> Answer {
 
 fn broken_limit(plan: &mut Plan, unit: &OsStr) -> Result<bool, String> {
     let until = after(DEADLINE);
-    let retry_until = after(Duration::from_millis(500));
-    loop {
+    let mut oom = false;
+    let mut retry = false;
+    while !retry || now() < until {
         let args = [
             OsStr::new("show"),
             unit,
@@ -206,18 +207,25 @@ fn broken_limit(plan: &mut Plan, unit: &OsStr) -> Result<bool, String> {
             "-p".as_ref(),
             "Result".as_ref(),
         ];
-        let text = systemctl(plan, &args, until)
-            .map_err(|error| format!("the user's systemd does not answer: {error}"))?;
+        let text = match systemctl(plan, &args, until) {
+            Ok(text) => text,
+            // The first question has the full deadline. Later ones can be cut short.
+            Err(error) if retry && error.kind() == io::ErrorKind::TimedOut => break,
+            Err(error) => return Err(format!("the user's systemd does not answer: {error}")),
+        };
         let answer = interpret(&text);
-        if answer.failed {
-            let _ = systemctl(plan, &["reset-failed".as_ref(), unit], until);
-        }
         // The reason can come before the end, and systemd can only be made to forget the end.
-        if answer.final_state || now() >= retry_until {
-            return Ok(answer.oom);
+        oom |= answer.oom;
+        if answer.failed {
+            let _ = systemctl(plan, &["reset-failed".as_ref(), unit], after(DEADLINE));
         }
-        thread::sleep(remaining(retry_until).min(RETRY));
+        if answer.final_state {
+            break;
+        }
+        retry = true;
+        thread::sleep(remaining(until).min(RETRY));
     }
+    Ok(oom)
 }
 
 fn systemctl(plan: &mut Plan, args: &[&OsStr], until: i64) -> io::Result<String> {
