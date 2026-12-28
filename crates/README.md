@@ -1,8 +1,8 @@
 # Rust crates
 
-- `native-core`: the Rust components, with no dependency on Python.
+- `native-core`: the pure Rust components used by the Python bindings.
+- `native-supervisor`: lines and limits for the Rust supervisor.
 - `native-py`: Python bindings for `native-core`, with no logic of their own.
 
-Both are built into the optional `ergodiac-native` package (`packages/native`) and are not
-published on crates.io. Every component here also has a Python version, which must give the same
-results.
+The crates are private to the project. The optional `ergodiac-native` package (`packages/native`)
+builds `native-core` and `native-py`. The Rust components must agree with their Python versions.

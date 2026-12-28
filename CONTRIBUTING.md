@@ -71,8 +71,8 @@ keeping "Keep my email addresses private" switched on in your GitHub settings.
 - **Imports.** `.importlinter` says which package may import which. The SDK imports no other
   package and has no dependencies.
 - **Python.** Ruff formats and lints. basedpyright checks types. Docstrings use the Google style.
-- **Rust.** `unsafe` is forbidden in every crate. Code goes in `crates/native-core`, and
-  `crates/native-py` only exposes it to Python.
+- **Rust.** `unsafe` is forbidden in every crate. Code goes in `crates/native-core` or
+  `crates/native-supervisor`. `crates/native-py` only exposes Rust code to Python.
 - **Exceptions need a reason.** A suppressed warning or a skipped test needs a written reason:
   `# noqa: S311  # reason: seeded generator for test data`, or
   `#[allow(dead_code, reason = "...")]` in Rust.
