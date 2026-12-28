@@ -11,7 +11,7 @@ import pytest
 
 from ergodiac.cli.problem import Stopped
 from ergodiac.cli.stopping import bot_launcher
-from ergodiac.engine.supervisor import BotProgram, Limits, PlainLauncher
+from ergodiac.engine.supervisor import BotProgram, PlainLauncher, ProcessSupervisor
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="Windows ends the bots by itself")
 
@@ -87,23 +87,33 @@ def test_nohup_still_works(bot, folder):
 
 def test_a_signal_while_a_bot_starts_waits_for_it(monkeypatch, tmp_path):
     started = []
-    launch = PlainLauncher.launch
+    plan = PlainLauncher.plan
 
-    def interrupted(self, program, limits, seat):
+    def plan_with_signal(self, program, limits, seat):
         os.kill(os.getpid(), signal.SIGINT)
-        bot = launch(self, program, limits, seat)
+        return plan(self, program, limits, seat)
+
+    def started_with_signal(self, bot):
         os.kill(os.getpid(), signal.SIGINT)
         started.append(bot)
-        return bot
 
-    monkeypatch.setattr(PlainLauncher, "launch", interrupted)
+    monkeypatch.setattr(PlainLauncher, "plan", plan_with_signal)
+    monkeypatch.setattr(PlainLauncher, "started", started_with_signal)
     program = BotProgram(("python", "-c", "import time; time.sleep(60)"), tmp_path)
-    with pytest.raises(Stopped) as stopped, bot_launcher() as launcher:
-        launcher.launch(program, Limits(), 0)
-    assert stopped.value.status == 130
-    [bot] = started
-    with bot.process as process:
-        assert process.wait(20) == -signal.SIGKILL
+    with bot_launcher() as launcher:
+        supervisor = ProcessSupervisor([program], launcher)
+        try:
+            with pytest.raises(Stopped) as stopped:
+                supervisor.start()
+            assert stopped.value.status == 130
+            [bot] = started
+            assert bot is not None
+            assert supervisor.stop(20_000) == [False]
+            found = bot.poll(supervisor.now())
+            assert found is not None
+            assert (found.kind, found.detail) == ("exited", "it ended with code -9")
+        finally:
+            supervisor.stop(0)
     assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
 
 

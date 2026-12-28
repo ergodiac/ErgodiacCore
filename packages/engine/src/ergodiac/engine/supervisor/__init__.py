@@ -7,29 +7,31 @@ from ergodiac.engine.supervisor.facts import Bot, Fact, FactKind, Supervisor
 from ergodiac.engine.supervisor.fence import Fence, FenceError
 from ergodiac.engine.supervisor.launch import (
     BotProgram,
-    Launched,
+    Endable,
     Launcher,
     Limits,
     PlainLauncher,
     Protections,
 )
 from ergodiac.engine.supervisor.packages import Packages, read_packages
+from ergodiac.engine.supervisor.plan import Plan
 from ergodiac.engine.supervisor.process import ProcessSupervisor
 from ergodiac.engine.supervisor.windows import JobLauncher
 
 __all__ = [
     "Bot",
     "BotProgram",
+    "Endable",
     "Fact",
     "FactKind",
     "Fence",
     "FenceError",
     "JobLauncher",
-    "Launched",
     "Launcher",
     "Limits",
     "Packages",
     "PlainLauncher",
+    "Plan",
     "ProcessSupervisor",
     "Protections",
     "Supervisor",

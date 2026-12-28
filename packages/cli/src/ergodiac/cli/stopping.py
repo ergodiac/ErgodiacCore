@@ -7,15 +7,17 @@ from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from types import FrameType
 from typing import Never, cast, final
+from weakref import WeakSet
 
 from ergodiac.cli.problem import Stopped
 from ergodiac.engine.supervisor import (
     BotProgram,
+    Endable,
     JobLauncher,
-    Launched,
     Launcher,
     Limits,
     PlainLauncher,
+    Plan,
     Protections,
 )
 
@@ -61,7 +63,7 @@ class _Watch:
 
     def __init__(self, launcher: Launcher) -> None:
         self._launcher = launcher
-        self._bots: list[Launched] = []
+        self._bots: WeakSet[Endable] = WeakSet()
         self._starting = False
         self._signal: int | None = None
 
@@ -77,19 +79,30 @@ class _Watch:
     def protections(self) -> Protections:
         return self._launcher.protections
 
-    def launch(self, program: BotProgram, limits: Limits, seat: int) -> Launched:
-        """Start a bot. See `Launcher`."""
-        self._bots = [bot for bot in self._bots if bot.process.returncode is None]
-        # A bot that has just started must not be forgotten, so a signal waits for a moment.
+    def plan(self, program: BotProgram, limits: Limits, seat: int) -> Plan:
+        """Plan a start. See `Launcher`."""
+        # A signal waits until the supervisor has told us about the bot.
         self._starting = True
         try:
-            bot = self._launcher.launch(program, limits, seat)
-            self._bots.append(bot)
+            return self._launcher.plan(program, limits, seat)
+        except BaseException:
+            self._done()
+            raise
+
+    def started(self, bot: Endable | None) -> None:
+        """Remember the bot and handle any signal that came while it started."""
+        try:
+            self._launcher.started(bot)
         finally:
-            self._starting = False
-            if self._signal is not None:
-                self._end(self._signal)
-        return bot
+            if bot is not None:
+                self._bots.add(bot)
+            self._done()
+
+    def _done(self) -> None:
+        was_starting = self._starting
+        self._starting = False
+        if was_starting and self._signal is not None:
+            self._end(self._signal)
 
     def stop(self, number: int, frame: FrameType | None) -> None:
         """Handle a signal."""
