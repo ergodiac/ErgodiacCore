@@ -3,6 +3,7 @@
 The rules are in `specs/supervisor/README.md`. The match loop decides what a fact means.
 """
 
+from ergodiac.engine.supervisor.choice import make_supervisor
 from ergodiac.engine.supervisor.facts import Bot, Fact, FactKind, Supervisor
 from ergodiac.engine.supervisor.fence import Fence, FenceError
 from ergodiac.engine.supervisor.launch import (
@@ -35,5 +36,6 @@ __all__ = [
     "ProcessSupervisor",
     "Protections",
     "Supervisor",
+    "make_supervisor",
     "read_packages",
 ]

@@ -18,11 +18,11 @@ from selectors import EVENT_READ, DefaultSelector
 from tempfile import TemporaryDirectory, TemporaryFile
 from typing import IO, cast, final
 
+from ergodiac.engine.supervisor.choice import make_supervisor
 from ergodiac.engine.supervisor.facts import Bot, Fact, FactKind, Supervisor
 from ergodiac.engine.supervisor.launch import BotProgram, Endable, Launcher, Limits, Protections
 from ergodiac.engine.supervisor.plan import Plan
 from ergodiac.engine.supervisor.probe import Told
-from ergodiac.engine.supervisor.process import ProcessSupervisor
 from ergodiac.engine.supervisor.seccomp import CALLS
 
 __all__ = ["try_out"]
@@ -40,7 +40,7 @@ type _Problems = dict[str, str]
 def _run(
     program: BotProgram, launcher: Launcher, limits: Limits
 ) -> Generator[tuple[Supervisor, Bot]]:
-    supervisor: Supervisor = ProcessSupervisor([program], launcher, limits)
+    supervisor = make_supervisor([program], launcher, limits)
     try:
         [bot] = supervisor.start()
         yield supervisor, bot
@@ -226,6 +226,7 @@ def _kill_runner(data: bytes, group: Path) -> None:
             stdin=reader.fileno(),
             stdout=subprocess.PIPE,
             stderr=log,
+            # Use the same packages and supervisor setting as the other trials.
             env={**os.environ, "PYTHONPATH": path},
         )
         reader.close()

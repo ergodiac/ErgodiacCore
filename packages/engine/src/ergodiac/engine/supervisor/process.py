@@ -1,18 +1,20 @@
 """Runs each bot as a program of its own, with threads that carry its lines."""
 
+import logging
 import subprocess
 import threading
 import time
 from collections import deque
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, replace
-from os import read
+from errno import EBADF
+from os import get_inheritable, read, set_inheritable
 from pathlib import Path
 from queue import SimpleQueue
-from typing import IO, cast, final
+from typing import IO, ClassVar, Protocol, cast, final
 
 from ergodiac.core.models import JsonObject
-from ergodiac.engine.supervisor.facts import Fact, FactKind
+from ergodiac.engine.supervisor.facts import Bot, Fact, FactKind
 from ergodiac.engine.supervisor.launch import (
     BotProgram,
     Launched,
@@ -22,6 +24,7 @@ from ergodiac.engine.supervisor.launch import (
     is_own_fault,
 )
 from ergodiac.engine.supervisor.packages import Packages
+from ergodiac.engine.supervisor.plan import Plan
 from ergodiac.engine.supervisor.start import start
 
 __all__ = [
@@ -31,6 +34,7 @@ __all__ = [
     "MAX_THROWN",
     "MAX_UNREAD",
     "ProcessSupervisor",
+    "RustSupervisor",
 ]
 
 MAX_LINE = 65_536
@@ -53,6 +57,8 @@ _SECOND = 1_000_000_000
 # All times are from `perf_counter_ns`. On Windows, `monotonic_ns` may change only every 16 ms.
 # How long to wait for a program that closed its output, or for output that a lost child holds.
 _PATIENCE = 0.5
+_LOG = logging.getLogger(__name__)
+_RUST_START = threading.Lock()
 
 
 class _KeepError(Exception):
@@ -163,14 +169,7 @@ class _ProcessBot:
             self.started = time.perf_counter_ns()
             launched = start(plan)
         except OSError as error:
-            with self._changes.condition:
-                self._final = Fact(
-                    "not_started",
-                    time.perf_counter_ns(),
-                    detail=error.strerror or str(error) or type(error).__name__,
-                    by_bot=is_own_fault(error),
-                )
-            self._gone.set()
+            self.fail_start(error)
             return
         self._launched = launched
         process = launched.process
@@ -184,6 +183,17 @@ class _ProcessBot:
             thread = threading.Thread(target=work, args=values, daemon=True)
             thread.start()
             self._threads.append(thread)
+
+    def fail_start(self, error: OSError) -> None:
+        """Record that the launcher or starter could not start the bot."""
+        with self._changes.condition:
+            self._finish(
+                "not_started",
+                time.perf_counter_ns(),
+                error.strerror or str(error) or type(error).__name__,
+                by_bot=is_own_fault(error),
+            )
+        self._gone.set()
 
     def close_input(self) -> None:
         self._to_write.put(None)
@@ -330,13 +340,10 @@ class _ProcessBot:
         self._gone.set()
 
 
-@final
-class ProcessSupervisor:
-    """Runs the bots of one match as programs.
+class _Setup:
+    """The settings and report shared by both supervisors."""
 
-    Start it from a thread that lives as long as the match. On Linux, a bot can be set to end with
-    its parent, and the system then means the thread that started it.
-    """
+    _implementation: ClassVar[str]
 
     def __init__(
         self,
@@ -357,14 +364,14 @@ class ProcessSupervisor:
                 feed it to the bot again. It holds the bot's seed, so it is for nobody else.
             packages: What every bot may import, besides what comes with Python.
         """
-        self._packages = packages
+        self._packages: Packages | None = packages
         shown = None if packages is None else packages.folder
-        self._programs = tuple(replace(program, packages=shown) for program in programs)
-        self._launcher = launcher
-        self._limits = limits or Limits()
-        self._copies = copies
-        self._changes = _Changes()
-        self._bots: list[_ProcessBot] = []
+        self._programs: tuple[BotProgram, ...] = tuple(
+            replace(program, packages=shown) for program in programs
+        )
+        self._launcher: Launcher = launcher
+        self._limits: Limits = limits or Limits()
+        self._copies: Path | None = copies
 
     @property
     def protections(self) -> Protections:
@@ -381,7 +388,7 @@ class ProcessSupervisor:
     def report(self) -> JsonObject:
         """How the bots are run. See `Supervisor`."""
         report: JsonObject = {
-            "implementation": "python",
+            "implementation": self._implementation,
             "launcher": self._launcher.name,
             "protections": asdict(self.protections),
             "limits": asdict(self._limits),
@@ -390,11 +397,33 @@ class ProcessSupervisor:
             report["packages"] = self._packages.report
         return report
 
+    def _copy_path(self, seat: int) -> Path | None:
+        return None if self._copies is None else self._copies / f"bot{seat}.jsonl"
+
+
+@final
+class ProcessSupervisor(_Setup):
+    """Run the bots of a match as programs, on a thread that lives as long as the match."""
+
+    _implementation = "python"
+
+    def __init__(
+        self,
+        programs: Sequence[BotProgram],
+        launcher: Launcher,
+        limits: Limits | None = None,
+        *,
+        copies: Path | None = None,
+        packages: Packages | None = None,
+    ) -> None:
+        super().__init__(programs, launcher, limits, copies=copies, packages=packages)
+        self._changes = _Changes()
+        self._bots: list[_ProcessBot] = []
+
     def start(self) -> Sequence[_ProcessBot]:
         """Start every bot. See `Supervisor`."""
         for seat, program in enumerate(self._programs):
-            copy = None if self._copies is None else self._copies / f"bot{seat}.jsonl"
-            bot = _ProcessBot(self._changes, copy)
+            bot = _ProcessBot(self._changes, self._copy_path(seat))
             self._bots.append(bot)
             bot.start(self._launcher, program, self._limits, seat)
         return self._bots
@@ -426,3 +455,168 @@ class ProcessSupervisor:
         for bot in self._bots:
             bot.join()
         return forced
+
+
+type _FactData = tuple[FactKind, int, bytes, str, bool]
+
+
+class _NativeBot(Protocol):
+    started: int
+    launched: bool
+    cpu_ns: int | None
+
+    def send(self, data: bytes, *, asks: bool = False) -> None: ...
+    def poll(self, deadline: int) -> _FactData | None: ...
+    def judge_unread(self, at: int) -> _FactData | None: ...
+    def pause(self) -> None: ...
+    def resume(self) -> None: ...
+    def end(self) -> None: ...
+    def take_log(self) -> bytes: ...
+
+
+class _NativeMatch(Protocol):
+    def start(self, plan: Plan, copy: Path | None) -> _NativeBot: ...
+    def now(self) -> int: ...
+    def changes(self) -> int: ...
+    def wait(self, seen: int, until: int) -> None: ...
+    def stop(self, grace_ms: int) -> tuple[list[bool], list[str]]: ...
+
+
+class NativePackage(Protocol):
+    __version__: str
+    Match: Callable[[], _NativeMatch]
+
+
+@final
+class _RustBot:
+    def __init__(self, bot: _NativeBot) -> None:
+        self._bot = bot
+        self._final: Fact | None = None
+
+    @property
+    def started(self) -> int:
+        return self._bot.started
+
+    @property
+    def cpu_ns(self) -> int | None:
+        return self._bot.cpu_ns
+
+    def send(self, data: bytes, *, asks: bool = False) -> None:
+        self._bot.send(data, asks=asks)
+
+    def poll(self, deadline: int) -> Fact | None:
+        return self._fact(self._bot.poll(deadline))
+
+    def judge_unread(self, at: int) -> Fact | None:
+        return self._fact(self._bot.judge_unread(at))
+
+    def _fact(self, data: _FactData | None) -> Fact | None:
+        if data is None:
+            return None
+        if data[0] in ("reply", "too_long", "timeout"):
+            return Fact(*data)
+        if self._final is None:
+            self._final = Fact(*data)
+        return self._final
+
+    def pause(self) -> None:
+        try:
+            self._bot.pause()
+        except OSError as error:
+            _LOG.warning("Could not pause the bot: %s", error)
+
+    def resume(self) -> None:
+        try:
+            self._bot.resume()
+        except OSError as error:
+            _LOG.warning("Could not resume the bot: %s", error)
+
+    def end(self) -> None:
+        self._bot.end()
+
+    def take_log(self) -> bytes:
+        return self._bot.take_log()
+
+
+def _close_on_exec() -> None:
+    # Leave these flags set. Another match could otherwise see inheritable descriptors.
+    for entry in Path("/proc/self/fd").iterdir():
+        fd = int(entry.name)
+        if fd in {0, 1, 2}:
+            continue
+        try:
+            if inheritable := get_inheritable(fd):
+                set_inheritable(fd, not inheritable)
+        except OSError as error:
+            if error.errno != EBADF:
+                raise
+
+
+@final
+class RustSupervisor(_Setup):
+    """Run the bots of a match with the optional Rust supervisor."""
+
+    _implementation = "rust"
+
+    def __init__(
+        self,
+        native: NativePackage,
+        programs: Sequence[BotProgram],
+        launcher: Launcher,
+        limits: Limits | None = None,
+        *,
+        copies: Path | None = None,
+        packages: Packages | None = None,
+    ) -> None:
+        super().__init__(programs, launcher, limits, copies=copies, packages=packages)
+        self._match = native.Match()
+        self._failures = _Changes()
+        self._bots: list[Bot] = []
+
+    def start(self) -> Sequence[Bot]:
+        """Start every bot on the calling thread.
+
+        Open descriptors above standard error in the runner become non-inheritable.
+        """
+        for seat, program in enumerate(self._programs):
+            launched = None
+            try:
+                try:
+                    plan = self._launcher.plan(program, self._limits, seat)
+                except OSError as error:
+                    failed = _ProcessBot(self._failures, None)
+                    failed.fail_start(error)
+                    self._bots.append(failed)
+                else:
+                    # Another start can briefly make the files meant for its bot inheritable.
+                    with _RUST_START:
+                        _close_on_exec()
+                        handle = self._match.start(plan, self._copy_path(seat))
+                    bot = _RustBot(handle)
+                    self._bots.append(bot)
+                    if handle.launched:
+                        launched = bot
+            finally:
+                self._launcher.started(launched)
+        return self._bots
+
+    def now(self) -> int:
+        """The time. See `Supervisor`."""
+        return self._match.now()
+
+    def changes(self) -> int:
+        """A number that changes with every new fact. See `Supervisor`."""
+        return self._failures.count + self._match.changes()
+
+    def wait(self, seen: int, until: int) -> None:
+        """Wait for a new fact. See `Supervisor`."""
+        if seen >= self._failures.count:
+            self._match.wait(seen - self._failures.count, until)
+
+    def stop(self, grace_ms: int) -> Sequence[bool]:
+        """Stop every bot. See `Supervisor`."""
+        forced, errors = self._match.stop(grace_ms)
+        for error in errors:
+            _LOG.warning("Could not resume the bot: %s", error)
+        results = iter(forced)
+        return [next(results) if isinstance(bot, _RustBot) else False for bot in self._bots]

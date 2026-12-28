@@ -28,7 +28,7 @@ from ergodiac.engine.supervisor import (
     Limits,
     Packages,
     PlainLauncher,
-    ProcessSupervisor,
+    make_supervisor,
     read_packages,
 )
 
@@ -201,7 +201,7 @@ def run_match(
             parallel_matches=request.parallel_matches,
         )
         memory = None if request.memory_mb is None else request.memory_mb << 20
-        supervisor = ProcessSupervisor(
+        supervisor = make_supervisor(
             [
                 BotProgram(bot.command, folder)
                 for bot, folder in zip(request.bots, folders, strict=True)
