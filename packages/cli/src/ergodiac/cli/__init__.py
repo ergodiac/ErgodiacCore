@@ -22,6 +22,7 @@ _COMMANDS = {
     "games": "list the installed games, or explain one",
     "new": "create a bot that already plays",
     "match": "play a match between bots",
+    "ladder": "let many bots play again and again, and rank them",
     "replay": "show a replay step by step",
     "check": "test a game for the mistakes that are easy to make",
 }

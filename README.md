@@ -8,7 +8,8 @@ Organisers configure a game, or write their own.
 [Kaboom](docs/kaboom-bot.md), our card game.
 
 **Status: pre-alpha.** You can write a bot and play it on your own computer. You can also
-[write a game](docs/writing-a-game.md), check it, and [run a match](docs/running-a-match.md) from Python.
+[write a game](docs/writing-a-game.md), check it, and [run a match](docs/running-a-match.md) from Python
+or [a ladder](docs/running-a-ladder.md) that ranks many bots.
 Nothing is published on PyPI yet.
 
 ## What is planned

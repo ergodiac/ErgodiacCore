@@ -1,0 +1,127 @@
+# Running a ladder
+
+A ladder lets many bots play again and again, and ranks them. It needs one folder:
+
+```text
+myladder/
+  ladder.toml        the settings
+  bots/
+    ada/bot.py       one folder for each bot
+    grace/bot.py
+  packages/          what the bots may import (only if you need it)
+```
+
+Two lines in `ladder.toml` are enough:
+
+```toml
+game = "kaboom"
+players = 4
+```
+
+Then start it:
+
+```sh
+ergodiac ladder myladder
+```
+
+It plays until you stop it with Ctrl+C. The same command goes on where it was, even after a power cut.
+`--rounds 10` stops it after ten rounds.
+
+## Read the leaderboard
+
+It is shown at the end, and at any time with `ergodiac ladder myladder --show`, also from another
+terminal. `--show --json` is for programs.
+
+```text
+place  bot    points  range        games
+    1  ada     2.062  1.70 - 2.43      8  could be 1 to 2, provisional
+    2  grace   2.000  1.51 - 2.49      8  could be 1 to 2, provisional
+    3  alan    1.375  1.20 - 1.55      8  could be 3 to 4, provisional
+```
+
+- **Points** are the average for a game. At a table of four, the best player gets 3, and the others 2, 1
+  and 0. Players who are equal share.
+- **The range** says how sure this is. It gets narrower with every game. While two ranges overlap, either
+  bot may be the better one, which `could be 1 to 2` says in words.
+- A place is **provisional** for the first 80 games. Do not trust the range before that: a few games can be
+  alike by luck, and it is then far too narrow.
+
+[The rules of the ladder](../specs/ladder/README.md) say exactly how bots are paired and ranked.
+
+## Change something while it runs
+
+You can change the folder `bots` at any time. The ladder looks at it before every game.
+
+| You | The ladder |
+|---|---|
+| add a folder | lets the new bot play from the next round |
+| replace the files of a bot | goes on with the new version. Results of old versions count less, once there are many |
+| remove a folder | lets the bot play no more. If the folder comes back, so do its results |
+
+Copy a new version to another place first, and then move the finished folder into `bots`. Otherwise a game
+may start with half of the files.
+
+A bot that often does not start is **paused**, so that it does not spoil the games of others. It plays
+again with a new version, or after `ergodiac ladder myladder --resume ada`.
+
+## The settings
+
+All of these may be left out, except for the first two.
+
+```toml
+game = "kaboom"       # as for `ergodiac match`, so also "mygame.py:MyGame"
+players = 4           # at each table
+ranked = true         # play only behind the fence
+seconds = 900         # a game that takes longer is stopped, and counts for nobody
+
+[config]              # the settings of the game: see `ergodiac games kaboom`
+turn_cap = 150
+
+[clock]               # the time limits, in thousandths of a second
+handshake_ms = 10000  # to start
+per_move_ms = 1000    # for each move
+bank_ms = 0           # extra time for the whole match
+
+[rules]               # the settings of the ladder
+provisional = 80
+
+[authors]             # two bots of one author never meet
+ada = "Ada"
+ada_two = "Ada"
+```
+
+The game and the number of players cannot change later. For others, start a ladder in a new folder.
+**Change the settings of the game or the time limits only if you must**: the old results stay, although
+they came from another game.
+
+## Bots that you do not trust
+
+Without `ranked = true`, bots are ordinary programs. They can read your files, and those of other bots. With
+it, every bot is behind [the fence](running-a-match.md#can-a-bot-read-my-files), which needs Linux and a
+processor core for each player.
+
+Behind the fence, a bot has only what comes with Python, and not even `ergodiac.sdk`. Offer it in the folder
+`packages`, as in [Packages for the bots](running-a-match.md#packages-for-the-bots). **Without it, bots that
+use the SDK do not start**, and get no points for it. So try one round with your own bots before you
+let others in.
+
+## Look at a game
+
+Every game has a folder in `games`, named after its table, its number and its match:
+
+| File | What is in it |
+|---|---|
+| `replay.jsonl.gz` | the whole game |
+| `bot0.jsonl.gz` | what the bot in the first seat was sent |
+| `bot0.log` | what this bot wrote to standard error |
+
+The files are compressed. A game of Kaboom takes about 0.1 MB. To look at one, unpack it first:
+
+```sh
+gunzip --keep replay.jsonl.gz
+ergodiac replay replay.jsonl
+```
+
+Give an author only the files of their own bot. You may delete old folders: the results are in
+`ladder.sqlite`. That file is the only thing you must keep, so copy it now and then while the ladder
+is stopped.
