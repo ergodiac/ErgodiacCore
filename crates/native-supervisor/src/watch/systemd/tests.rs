@@ -91,6 +91,58 @@ fn a_broken_limit_is_forgotten_if_the_reason_comes_before_the_end() {
 }
 
 #[test]
+fn a_scope_can_fail_late_and_lose_its_memory_limit_result() {
+    let dir = Folder::new("late");
+    let ctl = dir.0.join("systemctl");
+    fs::write(
+        &ctl,
+        "#!/bin/sh\necho \"$2\" >> asked\ncase \"$(wc -l < asked)\" in\n\
+         1) printf 'ActiveState=active\\nResult=oom-kill\\n';;\n\
+         2) sleep 0.8; printf 'ActiveState=active\\nResult=success\\n';;\n\
+         3) printf 'ActiveState=failed\\nResult=success\\n';;\nesac\n",
+    )
+    .unwrap();
+    fs::set_permissions(&ctl, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut path = dir.0.clone().into_os_string();
+    path.push(":/usr/bin:/bin");
+    let mut config = Plan {
+        folder: dir.0.clone(),
+        environment: vec![("PATH".into(), path)],
+        ..Plan::default()
+    };
+    assert_eq!(broken_limit(&mut config, "x.scope".as_ref()), Ok(true));
+    let asked = fs::read_to_string(dir.0.join("asked")).unwrap();
+    assert_eq!(asked, "show\nshow\nshow\nreset-failed\n");
+}
+
+#[test]
+fn a_retry_cut_short_keeps_the_result_already_seen() {
+    let dir = Folder::new("patience");
+    let ctl = dir.0.join("systemctl");
+    fs::write(
+        &ctl,
+        "#!/bin/sh\nif [ -e asked ]; then\n\
+         /bin/sleep 2.9; printf 'ActiveState=inactive\\nResult=success\\n'\n\
+         else\n: > asked; /bin/sleep 0.25; printf 'ActiveState=active\\nResult=%s\\n' \"$RESULT\"\n\
+         fi\n",
+    )
+    .unwrap();
+    fs::set_permissions(&ctl, fs::Permissions::from_mode(0o700)).unwrap();
+    for (result, oom) in [("oom-kill", true), ("success", false)] {
+        let mut config = Plan {
+            folder: dir.0.clone(),
+            environment: vec![
+                ("PATH".into(), dir.0.clone().into()),
+                ("RESULT".into(), result.into()),
+            ],
+            ..Plan::default()
+        };
+        assert_eq!(broken_limit(&mut config, "x.scope".as_ref()), Ok(oom));
+        fs::remove_file(dir.0.join("asked")).unwrap();
+    }
+}
+
+#[test]
 fn hung_systemctl_does_not_hold_up_another_bot() {
     let dir = Folder::new("hung");
     let ctl = dir.0.join("systemctl");
