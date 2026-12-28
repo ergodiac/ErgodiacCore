@@ -1,0 +1,162 @@
+"""The folder of a ladder: its settings, and the bots in it."""
+
+import tomllib
+from pathlib import Path
+from typing import Annotated, Final, final
+
+from pydantic import Field, ValidationError
+
+from ergodiac.cli.bots import check_files
+from ergodiac.cli.files import is_file
+from ergodiac.cli.find import printable
+from ergodiac.cli.problem import Problem
+from ergodiac.core.bots import BotFilesError, bot_files, bot_hash
+from ergodiac.core.clock import Clock
+from ergodiac.core.models import InputModel, PlainObject
+from ergodiac.engine import BotEntry
+from ergodiac.engine.ladder import Entry, LadderRules, LadderStore
+
+__all__ = ["LadderFolder", "LadderSettings"]
+
+_EXAMPLE = """\
+Create it with a text editor, for example with these two lines:
+  game = "kaboom"
+  players = 4"""
+
+
+class LadderSettings(InputModel):
+    """What stands in the file `ladder.toml`.
+
+    Attributes:
+        game: The game, as for `ergodiac match`.
+        players: The number of players at a table.
+        ranked: Whether to insist on every protection that this computer offers. Without it, the
+            bots are ordinary programs that can read your files.
+        seconds: The most time that a whole game may take.
+        config: The settings of the game.
+        clock: The time limits for the bots.
+        rules: The settings of the ladder.
+        authors: The author of each entry. One that is missing is its own author.
+    """
+
+    game: Annotated[str, Field(min_length=1)]
+    players: Annotated[int, Field(ge=2)]
+    ranked: bool = False
+    seconds: Annotated[int, Field(ge=1)] = 900
+    config: PlainObject = Field(default_factory=dict)
+    clock: Clock = Clock(handshake_ms=10_000, per_move_ms=1_000, bank_ms=0)
+    rules: LadderRules = LadderRules()
+    authors: dict[str, str] = Field(default_factory=dict)
+
+
+@final
+class LadderFolder:
+    """The folder of a ladder.
+
+    Attributes:
+        path: Where it is.
+        settings: What its file `ladder.toml` says.
+        database: The file with all results.
+    """
+
+    def __init__(self, path: Path) -> None:
+        """Read the settings.
+
+        Args:
+            path: The folder.
+
+        Raises:
+            Problem: If there are none, or they are wrong.
+        """
+        self.path: Final = path
+        file = path / "ladder.toml"
+        if not is_file(file):
+            message = f"a ladder needs a file {file}. {_EXAMPLE}"
+            raise Problem(message)
+        try:
+            found = tomllib.loads(file.read_text(encoding="utf-8"))
+            self.settings: Final = LadderSettings.model_validate(found)
+        except (tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
+            message = f"{file} cannot be read: {error}"
+            raise Problem(message) from error
+        except ValidationError as error:
+            wrong = error.errors()[0]
+            where = ".".join(map(str, wrong["loc"]))
+            message = f"{file}: {printable(f'{where}: ' if where else '')}{wrong['msg']}"
+            raise Problem(message) from error
+        self.database: Final = path / "ladder.sqlite"
+
+    @property
+    def bots(self) -> Path:
+        """The folder with one folder for each entry."""
+        return self.path / "bots"
+
+    @property
+    def packages(self) -> Path | None:
+        """The folder of packages that the bots may import, if there is one."""
+        folder = self.path / "packages"
+        return folder if folder.is_dir() else None
+
+    def bot(self, name: str) -> BotEntry:
+        """Return how to start the bot of an entry."""
+        return BotEntry(name=name, folder=self.bots / name)
+
+    def refresh(self, store: LadderStore) -> list[str]:
+        """Bring the entries up to date with the folder of the bots.
+
+        A bot whose files have changed is a new version, and plays again if it was paused. One whose
+        folder is not there any more has left. It can come back.
+
+        Args:
+            store: The file of the ladder.
+
+        Returns:
+            What has changed, for the organiser.
+
+        Raises:
+            Problem: If a bot cannot be used, or an author has no bot.
+        """
+        known = {entry.name: entry for entry in store.entries()}
+        found = {entry.name: entry for entry in map(self._entry, self._names())}
+        if strange := set(self.settings.authors) - set(found) - set(known):
+            message = f"ladder.toml has an author for {sorted(strange)[0]!r}, but there is no bot"
+            raise Problem(message)
+        news: list[str] = []
+        for name, entry in found.items():
+            before = known.get(name)
+            if before is None or before.version != entry.version:
+                news.append(f"{name}: {'new' if before is None else 'a new version'}")
+                store.put_entry(entry, fresh=True)
+            elif before.gone or before.author != entry.author:
+                news.append(f"{name}: {'back' if before.gone else 'another author'}")
+                store.put_entry(entry.model_copy(update={"paused": before.paused}))
+        for name, before in known.items():
+            if name not in found and not before.gone:
+                news.append(f"{name}: gone")
+                store.put_entry(before.model_copy(update={"gone": True}))
+        return news
+
+    def _names(self) -> list[str]:
+        if not self.bots.is_dir():
+            message = (
+                f"there is no folder {self.bots}. Put a folder with a bot.py for each bot in it"
+            )
+            raise Problem(message)
+        return sorted(
+            folder.name
+            for folder in self.bots.iterdir()
+            if folder.is_dir() and not folder.name.startswith((".", "_"))
+        )
+
+    def _entry(self, name: str) -> Entry:
+        bot = self.bot(name)
+        if not is_file(bot.folder / "bot.py"):
+            message = f"the folder {bot.folder} has no bot.py"
+            raise Problem(message)
+        check_files(bot.folder)
+        try:
+            version = bot_hash(bot.command, bot_files(bot.folder))
+        except BotFilesError as error:
+            message = f"the bot {name} cannot be used: {error}"
+            raise Problem(message) from error
+        return Entry(name=name, author=self.settings.authors.get(name, name), version=version)

@@ -26,15 +26,20 @@ _SIGNALS = ("SIGINT", "SIGTERM", "SIGHUP")
 
 
 @contextmanager
-def bot_launcher() -> Generator[Launcher]:
+def bot_launcher(launcher: Launcher | None = None) -> Generator[Launcher]:
     """Return the launcher for the bots, and look after them until the end of the block.
 
     If the command is told to stop, the bots are ended at once. Then `Stopped` is raised, and later
     signals change nothing until the end of the block. Otherwise a second Ctrl+C could leave a bot
     behind, or lose the results.
+
+    Args:
+        launcher: How to start the bots. The usual way is the same on every computer: they are
+            ordinary programs, and find the installed packages.
     """
-    # The same on every computer: bots are ordinary programs, and find the installed packages.
-    watch = _Watch(JobLauncher() if sys.platform == "win32" else PlainLauncher())
+    if launcher is None:
+        launcher = JobLauncher() if sys.platform == "win32" else PlainLauncher()
+    watch = _Watch(launcher)
     before: dict[int, Callable[[int, FrameType | None], object] | int | None] = {}
     try:
         # Only the main thread gets signals.
