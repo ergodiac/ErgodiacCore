@@ -13,6 +13,9 @@ use rustix::process::{
     Pid, Signal, WaitId, WaitIdOptions, WaitIdStatus, kill_process_group, pidfd_send_signal, waitid,
 };
 
+mod control;
+#[cfg(test)]
+mod control_tests;
 mod start;
 #[cfg(test)]
 mod tests;
@@ -61,6 +64,10 @@ pub struct Program {
     status: Option<File>,
     status_match: usize,
     group: Option<PathBuf>,
+    freezer: Option<File>,
+    stopped_launcher: bool,
+    forced: bool,
+    code: Option<i32>,
 }
 
 #[derive(Debug)]
@@ -152,24 +159,25 @@ fn group_file(group: &Path, name: &str, access: OFlags) -> io::Result<File> {
     .into())
 }
 
-fn reap(child: &mut Child, group: Option<&Path>) {
-    let pid = Pid::from_child(child);
-    let status = retry_on_intr(|| {
-        waitid(
-            WaitId::Pid(pid),
-            WaitIdOptions::EXITED | WaitIdOptions::NOWAIT,
-        )
-    });
+fn reap(id: &WaitId<'_>, pid: Pid, group: Option<&Path>) {
+    let status =
+        retry_on_intr(|| waitid(id.clone(), WaitIdOptions::EXITED | WaitIdOptions::NOWAIT));
     // Kill the family while the dead child still owns its process number.
-    kill_family(status.ok().map(|_| pid), group);
-    let _ = child.wait();
+    kill_family(status.as_ref().ok().map(|_| pid), group);
+    if status.is_ok() {
+        let _ = retry_on_intr(|| waitid(id.clone(), WaitIdOptions::EXITED));
+    }
 }
 
 impl Drop for Program {
     fn drop(&mut self) {
         self.kill_tree();
-        if let Some(running) = &mut self.running {
-            reap(&mut running.child, self.group.as_deref());
+        if let Some(running) = &self.running {
+            reap(
+                &WaitId::PidFd(running.pidfd.as_fd()),
+                Pid::from_child(&running.child),
+                self.group.as_deref(),
+            );
         }
     }
 }

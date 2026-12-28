@@ -10,7 +10,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use rustix::fs::{Access, AtFlags, CWD, MemfdFlags, OFlags, accessat, fcntl_setfl, memfd_create};
 use rustix::io::{Errno, FdFlags, fcntl_dupfd_cloexec, fcntl_setfd};
 use rustix::pipe::{PipeFlags, pipe_with};
-use rustix::process::{Pid, PidfdFlags, Resource, Rlimit, pidfd_open, prlimit};
+use rustix::process::{Pid, PidfdFlags, Resource, Rlimit, WaitId, pidfd_open, prlimit};
 
 use super::{Pipes, Plan, Program, Running, child_status, reap};
 
@@ -120,13 +120,17 @@ impl Program {
                     status,
                     status_match: 0,
                     group: plan.group.clone(),
+                    freezer: None,
+                    stopped_launcher: false,
+                    forced: false,
+                    code: None,
                 },
                 pipes,
             )),
             Err(error) => {
                 drop((pipes, status));
                 let _ = child.kill();
-                reap(&mut child, plan.group.as_deref());
+                reap(&WaitId::Pid(pid), pid, plan.group.as_deref());
                 Err(error.into())
             }
         }

@@ -53,7 +53,7 @@ pub(super) fn line(fd: impl AsFd) -> String {
     line
 }
 
-fn read_pipe(fd: impl AsFd, line: bool) -> String {
+pub(super) fn read_pipe(fd: impl AsFd, line: bool) -> String {
     let mut bytes = Vec::new();
     soon(|| {
         let mut chunk = [0; 1024];
@@ -176,6 +176,7 @@ fn dropping_a_program_collects_it() {
         Errno::CHILD
     );
 }
+
 #[test]
 fn files_are_private_to_each_spawn() {
     let barrier = Barrier::new(3);
