@@ -318,6 +318,22 @@ def test_children_end_with_the_bot(mode):
         assert ends(pid)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no process groups")
+def test_no_signal_is_sent_to_a_bot_that_has_ended(monkeypatch):
+    sent = []
+    with running(odd("exit", 0)) as (supervisor, bot):
+        assert fact(supervisor, bot).line == b"bye"
+        assert fact(supervisor, bot).kind == "exited"
+        assert bot.wait_gone(supervisor.now() + SOON * MS)
+        # From here on, its number may belong to a program that is not a bot.
+        monkeypatch.setattr(os, "killpg", lambda *signal: sent.append(signal))
+        bot.pause()
+        bot.resume()
+        bot.end()
+        supervisor.stop(0)
+    assert sent == []
+
+
 # What a bot can see.
 
 
