@@ -14,13 +14,21 @@ from scripted import MS
 from test_fence import Running, fence, fenced
 from test_supervisor import SOON, fact, odd, running
 
+from ergodiac.engine.supervisor.process import _ProcessBot
+
 __all__ = ["fence"]
+
+
+@pytest.fixture(autouse=True)
+def python_version(monkeypatch):
+    monkeypatch.setenv("ERGODIAC_SUPERVISOR", "python")
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no process groups")
 def test_no_signal_is_sent_to_a_bot_that_has_ended(monkeypatch):
     sent = []
     with running(odd("exit", 0)) as (supervisor, bot):
+        assert isinstance(bot, _ProcessBot)
         assert fact(supervisor, bot).line == b"bye"
         assert fact(supervisor, bot).kind == "exited"
         assert bot.wait_gone(supervisor.now() + SOON * MS)
@@ -40,6 +48,7 @@ def test_the_switch_that_pauses_a_bot_stays_open(fence):
         return [link for link in links if link.name == "cgroup.freeze"]
 
     with Running(fence, odd("echo")) as (supervisor, bot):
+        assert isinstance(bot, _ProcessBot)
         for number in range(20):
             line = b"%d" % number
             bot.pause()
@@ -69,6 +78,7 @@ def test_a_bot_can_be_ended_from_inside_a_pause(fence, monkeypatch):
         return written
 
     with Running(fence, odd("echo")) as (supervisor, bot):
+        assert isinstance(bot, _ProcessBot)
         bot.send(b"x\n", asks=True)
         assert fact(supervisor, bot).line == b"x"
         launched = bot._launched

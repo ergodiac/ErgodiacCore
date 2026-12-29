@@ -10,7 +10,7 @@ from pathlib import Path
 
 from outside import children
 
-from ergodiac.engine.supervisor import BotProgram, PlainLauncher, ProcessSupervisor
+from ergodiac.engine.supervisor import BotProgram, PlainLauncher, make_supervisor
 
 SOON_NS = 20 * 10**9
 
@@ -36,7 +36,7 @@ programs = [
     BotProgram(("python", "odd_bot.py", mode), Path(__file__).parent)
     for mode in ("echo", "terminal")
 ]
-supervisor = ProcessSupervisor(programs, PlainLauncher())
+supervisor = make_supervisor(programs, PlainLauncher())
 echo, terminal = supervisor.start()
 ready = fact(terminal, 20).line.decode()
 # The test sends Ctrl-C as soon as it reads this, so it can come before `say` returns.
