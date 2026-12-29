@@ -27,7 +27,7 @@ from ergodiac.engine.supervisor import (
     JobLauncher,
     Limits,
     PlainLauncher,
-    ProcessSupervisor,
+    make_supervisor,
 )
 from ergodiac.engine.supervisor.launch import environment
 
@@ -48,7 +48,7 @@ def odd(*arguments):
 def running(*programs, grace_ms=0, **options):
     """Start bots, and check that nothing is left of them."""
     before = traces()
-    supervisor = ProcessSupervisor(programs, LAUNCHER, **options)
+    supervisor = make_supervisor(programs, LAUNCHER, **options)
     bots = supervisor.start()
     try:
         yield (supervisor, *bots)
@@ -166,6 +166,7 @@ def test_python_code_that_is_busy_does_not_hold_up_the_time():
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no `usleep`")
 @pytest.mark.xfail(
+    make_supervisor([], LAUNCHER).report["implementation"] == "python",
     strict=False,  # On a busy machine, the bot may answer before or after the call.
     reason="the Python version can note no time during a call that keeps Python's lock",
 )
@@ -516,7 +517,7 @@ def test_a_copy_that_cannot_be_written_blames_nobody(tmp_path):
 
 def match(*modes, per_move_ms=SOON):
     before = traces()
-    supervisor = ProcessSupervisor([odd(mode) for mode in modes], LAUNCHER)
+    supervisor = make_supervisor([odd(mode) for mode in modes], LAUNCHER)
     settings = MatchSettings(
         match_id="m",
         game_version="1",

@@ -21,8 +21,8 @@ from ergodiac.engine.supervisor import (
     BotProgram,
     Fence,
     Limits,
-    ProcessSupervisor,
     Protections,
+    make_supervisor,
 )
 from ergodiac.engine.supervisor.seccomp import CALLS, make_filter
 
@@ -40,7 +40,7 @@ def usable():
         fence = Fence()
     except OSError as error:
         return str(error)
-    supervisor = ProcessSupervisor([BotProgram(("python", "-c", ""), HERE)], fence)
+    supervisor = make_supervisor([BotProgram(("python", "-c", ""), HERE)], fence)
     [bot] = supervisor.start()
     found = fact(supervisor, bot)
     supervisor.stop(0)
@@ -60,7 +60,7 @@ def fence():
 class Running:
     def __init__(self, launcher, *programs, limits=LIMITS, packages=None):
         self.before = traces()
-        self.supervisor = ProcessSupervisor(programs, launcher, limits, packages=packages)
+        self.supervisor = make_supervisor(programs, launcher, limits, packages=packages)
 
     def __enter__(self):
         return self.supervisor, *self.supervisor.start()
@@ -88,7 +88,7 @@ def test_every_protection_holds(fence):
 @fenced
 def test_only_what_is_asked_for_is_promised(fence):
     def missing(count, limits):
-        return ProcessSupervisor([odd("echo")] * count, fence, limits).protections.missing()
+        return make_supervisor([odd("echo")] * count, fence, limits).protections.missing()
 
     assert missing(2, LIMITS) == []
     assert missing(2, None) == ["memory", "processes"]
@@ -221,6 +221,7 @@ def test_a_failed_pidfd_open_leaves_nothing(fence_waiting_to_start, monkeypatch)
     def no_pidfd(*_):
         raise OSError(errno.EMFILE, "no more file descriptors")
 
+    monkeypatch.setenv("ERGODIAC_SUPERVISOR", "python")
     monkeypatch.setattr(os, "pidfd_open", no_pidfd)
     with Running(fence_waiting_to_start, odd("echo")) as (supervisor, bot):
         found = fact(supervisor, bot)
@@ -249,6 +250,7 @@ def test_too_much_memory_is_reported(fence):
 
 @fenced
 def test_a_broken_limit_is_forgotten_if_the_reason_comes_before_the_end(fence, monkeypatch):
+    monkeypatch.setenv("ERGODIAC_SUPERVISOR", "python")
     asked = []
 
     def slow(*arguments):
@@ -366,10 +368,10 @@ def test_the_bots_end_when_the_runner_is_killed():
     code = """
 import sys, time
 from pathlib import Path
-from ergodiac.engine.supervisor import BotProgram, Fence, ProcessSupervisor
+from ergodiac.engine.supervisor import BotProgram, Fence, make_supervisor
 clings = "import ctypes, time; ctypes.CDLL(None).prctl(1, 0); print(1, flush=True); time.sleep(60)"
 bot = BotProgram(("python", "-c", clings), Path(sys.argv[1]))
-supervisor = ProcessSupervisor([bot, bot], Fence())
+supervisor = make_supervisor([bot, bot], Fence())
 bots = supervisor.start()
 for bot in bots:
     while bot.poll(supervisor.now() + 10**10) is None:

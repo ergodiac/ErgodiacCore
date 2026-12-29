@@ -11,7 +11,7 @@ import pytest
 
 from ergodiac.cli.problem import Stopped
 from ergodiac.cli.stopping import bot_launcher
-from ergodiac.engine.supervisor import BotProgram, PlainLauncher, ProcessSupervisor
+from ergodiac.engine.supervisor import BotProgram, PlainLauncher, make_supervisor
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="Windows ends the bots by itself")
 
@@ -101,7 +101,7 @@ def test_a_signal_while_a_bot_starts_waits_for_it(monkeypatch, tmp_path):
     monkeypatch.setattr(PlainLauncher, "started", started_with_signal)
     program = BotProgram(("python", "-c", "import time; time.sleep(60)"), tmp_path)
     with bot_launcher() as launcher:
-        supervisor = ProcessSupervisor([program], launcher)
+        supervisor = make_supervisor([program], launcher)
         try:
             with pytest.raises(Stopped) as stopped:
                 supervisor.start()

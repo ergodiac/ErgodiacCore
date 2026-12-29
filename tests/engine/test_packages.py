@@ -22,7 +22,7 @@ from ergodiac.engine.supervisor import (
     Fence,
     Limits,
     PlainLauncher,
-    ProcessSupervisor,
+    make_supervisor,
     read_packages,
 )
 
@@ -87,7 +87,7 @@ def test_a_bot_can_import_them(folder, packages, tmp_path):
 
 
 def test_a_replay_says_nothing_of_packages_that_were_not_offered():
-    assert "packages" not in ProcessSupervisor([], PlainLauncher()).report
+    assert "packages" not in make_supervisor([], PlainLauncher()).report
 
 
 @pytest.mark.parametrize("launcher", [LAUNCHER, pytest.param(None, marks=fenced)])
