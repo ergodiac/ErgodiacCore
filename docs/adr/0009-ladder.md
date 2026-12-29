@@ -33,6 +33,9 @@ Option 1, on parts that a service can use as well.
 
 ## Consequences
 
+- The ranked ladder tries the fence before the first game, after 30 minutes and after an unfinished
+  game. This saves time at the start of each game, but a change to the system may go unnoticed for
+  up to 30 minutes.
 - One game at a time makes the clock fair without any thought about cores. A game of Kaboom between quick
   bots takes seconds, so a computer plays thousands in a day. More at once can come later without a change of the file.
 - The leaderboard reads every result again after each round. That is fast for tens of thousands of games, but

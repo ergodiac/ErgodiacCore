@@ -5,7 +5,9 @@ import json
 import re
 import sqlite3
 import sys
+import time
 from collections.abc import Sequence
+from contextlib import suppress
 from pathlib import Path
 from typing import cast
 from uuid import uuid4
@@ -28,6 +30,7 @@ from ergodiac.engine.ladder import (
     Player,
     points,
 )
+from ergodiac.engine.supervisor import Fence
 
 __all__ = ["add_arguments", "run"]
 
@@ -39,6 +42,7 @@ _BARE = (
     "Note: the ladder has no folder packages, so the bots have only what comes with Python, "
     "and not ergodiac.sdk. docs/running-a-ladder.md says how to make the folder."
 )
+_FENCE_SECONDS = 30 * 60
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
@@ -113,6 +117,14 @@ def _resume(ladder: Ladder, name: str) -> None:
     print(f"{printable(name)} plays again")
 
 
+def _fence_holds() -> bool:
+    if sys.platform == "linux":
+        # FenceError is an OSError. Let the game report any reason for refusal.
+        with suppress(OSError):
+            return not Fence().problems
+    return False
+
+
 def _play(ladder: Ladder, folder: LadderFolder, about: Description, rounds: int | None) -> None:
     """Play until the user stops it, or until so many rounds are over."""
     if not folder.settings.ranked:
@@ -123,6 +135,7 @@ def _play(ladder: Ladder, folder: LadderFolder, about: Description, rounds: int 
     if end is not None and ladder.open_game() is not None:
         end -= 1  # The round that was interrupted is the first one.
     broken = 0
+    fence_until: float | None = None
     try:
         while True:
             for news in folder.refresh(ladder.store):
@@ -136,7 +149,13 @@ def _play(ladder: Ladder, folder: LadderFolder, about: Description, rounds: int 
                     "that are not paused"
                 )
                 raise Problem(message)
-            game = _play_one(planned, folder, about, ladder.store)
+            if folder.settings.ranked and (fence_until is None or time.monotonic() >= fence_until):
+                fence_until = time.monotonic() + _FENCE_SECONDS if _fence_holds() else None
+            game = _play_one(
+                planned, folder, about, ladder.store, fence_holds=fence_until is not None
+            )
+            if game.result.status != "completed":
+                fence_until = None
             paused = ladder.add(game)
             print(_line(game))
             for name in paused:
@@ -151,7 +170,12 @@ def _play(ladder: Ladder, folder: LadderFolder, about: Description, rounds: int 
 
 
 def _play_one(
-    planned: NextGame, folder: LadderFolder, about: Description, store: LadderStore
+    planned: NextGame,
+    folder: LadderFolder,
+    about: Description,
+    store: LadderStore,
+    *,
+    fence_holds: bool,
 ) -> GameResult:
     settings = folder.settings
     match_id = str(uuid4())
@@ -165,7 +189,13 @@ def _play_one(
         match_id=match_id,
         parallel_matches=1,
     )
-    task = Task(game=settings.game, config=settings.config, request=request, folder=place)
+    task = Task(
+        game=settings.game,
+        config=settings.config,
+        request=request,
+        folder=place,
+        fence_holds=fence_holds,
+    )
     replay, result = play_apart(task, settings.seconds)
     versions = {entry.name: entry.version for entry in store.entries()}
     header = None if replay is None else replay.header

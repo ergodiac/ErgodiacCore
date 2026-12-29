@@ -23,6 +23,7 @@ from ergodiac.core.replay import Fault, Replay, Result
 from ergodiac.core.replay_file import read_replay
 from ergodiac.engine import MatchRequest, run_match
 from ergodiac.engine.run import best_launcher
+from ergodiac.engine.supervisor import Fence, Launcher
 
 __all__ = ["Task", "main", "play_apart"]
 
@@ -39,12 +40,14 @@ class Task(InputModel):
         config: Its settings.
         request: The bots and the limits.
         folder: An empty folder for the replay and the files of the authors.
+        fence_holds: The ladder has recently tried the fence and found every protection holds.
     """
 
     game: str
     config: PlainObject = Field(default_factory=dict)
     request: MatchRequest
     folder: Path
+    fence_holds: bool = False
 
 
 def play_apart(task: Task, seconds: float) -> tuple[Replay | None, Result]:
@@ -120,7 +123,14 @@ def main() -> int:
     """
     task = Task.model_validate_json(sys.stdin.buffer.read())
     try:
-        launcher = best_launcher() if task.request.ranked else None
+        launcher: Launcher | None = None
+        if task.request.ranked:
+            if task.fence_holds:
+                fence = Fence()
+                fence.problems = {}
+                launcher = fence
+            else:
+                launcher = best_launcher()
         with bot_launcher(launcher) as watch:
             host = connect(find_game(task.game), cast("dict[str, object]", task.config))
             _ = run_match(
