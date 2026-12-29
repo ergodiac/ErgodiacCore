@@ -104,9 +104,31 @@ jobs:
           version: "0.14.0"
       - run: sh scripts/check.sh wheels
 
+  supervisor:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          python-version: "3.12"
+      - run: |
+          sudo apt-get install -y -q bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          echo "ERGODIAC_NEEDS_FENCE=1" >> "$GITHUB_ENV"
+      - run: sh scripts/check.sh supervisor
+        shell: bash
+
   ci:
     if: always()
-    needs: [python, rust, repo, wheels]
+    needs: [python, rust, repo, wheels, supervisor]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
