@@ -62,6 +62,33 @@ files that count towards its version. Names that start with `.` and folders call
 The fence separates bots from your files. It does not replace a separate computer for the bots of
 strangers: they still share the computer's kernel.
 
+## Choose a bot supervisor
+
+Ergodiac can use a Python or a Rust supervisor to run the bots. Both follow the same rules and use
+the same fence. Rust records when bots answer more accurately when the computer is busy. Matches
+take much the same time.
+
+The Rust supervisor is for Linux on x86-64 and ARM64. Install Rust first, then run these commands in
+a copy of the Ergodiac repository. The optional package `ergodiac-native` is unavailable on PyPI.
+
+```sh
+uv sync --locked --all-packages
+uv pip install --no-deps --python .venv/bin/python ./packages/native
+uv run --no-sync ergodiac --version
+```
+
+Run the second command again whenever you update your copy. Ergodiac cannot tell an old build from
+a new one yet, because the version stays 0.0.0 until the first release.
+
+Ordinary `uv run` keeps the package. `uv sync` removes it, so use `uv sync --inexact` to keep it
+when updating the environment.
+
+Ergodiac uses Rust automatically on Linux when the package is installed, and uses Python when it
+is absent. Set `ERGODIAC_SUPERVISOR=rust` to require Rust. If the package is missing, the match
+stops with an error. If the package is a different version from the engine, the match also stops
+with an error. Set `ERGODIAC_SUPERVISOR=python` to choose Python even if the package is installed.
+The first line of the replay names the supervisor in `supervisor.implementation`.
+
 ## Packages for the bots
 
 Behind the fence, a bot has only the standard library of Python. To offer more, install it once into a
