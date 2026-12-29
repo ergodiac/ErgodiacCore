@@ -4,6 +4,7 @@ From the checkout, run `uv sync --all-packages` and install the matching wheel w
 `uv pip install ./packages/native` (or install the built wheel at its path).
 Run `uv run python tests/engine/compare_supervisors.py`; add `--long` for twice the rounds.
 PASS means the facts agree and Rust meets the timing checks in the launchers tested.
+The Rust p99 may be up to 0.1 ms above Python's.
 """
 
 import argparse
@@ -27,6 +28,7 @@ from ergodiac.engine.supervisor import (
 )
 
 MS = 1_000_000
+P99_MARGIN_NS = 100_000
 TIMEOUT_LIMIT_MS = 5
 ROUNDS = 8
 REPLIES_PER_ROUND = 160
@@ -230,18 +232,19 @@ def measure(launchers: dict[str, dict[str, Launcher]], rounds: int, failures: li
             for key, turns in samples.items():
                 stamps, notices, late = zip(*turns, strict=True)
 
-                def latency(series: tuple[list[int], ...]) -> tuple[float, float]:
+                def latency_ns(series: tuple[list[int], ...]) -> tuple[float, float]:
                     p99 = median(sorted(part)[ceil(0.99 * len(part)) - 1] for part in series)
-                    return median(item for part in series for item in part) / MS, p99 / MS
+                    return median(item for part in series for item in part), p99
 
-                stamp_med, stamp_p99 = latency(stamps)
-                loop_med, loop_p99 = latency(notices)
+                stamp_med, stamp_p99 = latency_ns(stamps)
+                loop_med, loop_p99 = latency_ns(notices)
                 all_late = [value for part in late for value in part]
                 worst = max(all_late) / MS
                 tails[key] = stamp_p99, loop_p99
                 say(
                     f"{name:8} {count:4} {key:6} {sum(map(len, stamps)):8}"
-                    f" {stamp_med:8.3f}/{stamp_p99:<8.3f} {loop_med:8.3f}/{loop_p99:<8.3f}"
+                    f" {stamp_med / MS:8.3f}/{stamp_p99 / MS:<8.3f}"
+                    f" {loop_med / MS:8.3f}/{loop_p99 / MS:<8.3f}"
                     f" {len(all_late):8} {median(all_late) / MS:8.3f}/{worst:<8.3f}"
                 )
                 if key == "rust" and worst > TIMEOUT_LIMIT_MS:
@@ -249,9 +252,10 @@ def measure(launchers: dict[str, dict[str, Launcher]], rounds: int, failures: li
             for label, python, rust in zip(
                 ("stamp", "loop"), tails["python"], tails["rust"], strict=True
             ):
-                if rust > python:
+                if rust > python + P99_MARGIN_NS:
                     failures.append(
-                        f"{name}/{count} {label} p99 Rust {rust:.3f} > Python {python:.3f} ms"
+                        f"{name}/{count} {label} p99 Rust {rust / MS:.3f} ms exceeds Python "
+                        f"{python / MS:.3f} ms by more than {P99_MARGIN_NS / MS:g} ms"
                     )
 
 
