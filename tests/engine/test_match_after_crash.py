@@ -4,7 +4,7 @@ import io
 import json
 
 from test_match import SEED, Kept, Turns
-from test_supervisor import LAUNCHER, odd
+from test_supervisor import LAUNCHER, SOON, odd
 
 from ergodiac.core.clock import Clock
 from ergodiac.core.local import connect
@@ -40,7 +40,7 @@ def test_no_message_is_sent_after_a_crash(monkeypatch):
         match_id="m",
         game_version="1",
         bots=tuple(BotVersion(name=f"bot{seat}", version_hash="0" * 64) for seat in range(2)),
-        clock=Clock(handshake_ms=2000, per_move_ms=2000, bank_ms=0),
+        clock=Clock(handshake_ms=SOON, per_move_ms=SOON, bank_ms=0),
         observation="recent",
     )
     file = Kept()
