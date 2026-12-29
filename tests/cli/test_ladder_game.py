@@ -1,13 +1,22 @@
 """A game of a ladder has a process of its own, so whatever happens there, the ladder goes on."""
 
 import gzip
+import io
+import shutil
+import sys
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from ergodiac import sdk
+from ergodiac.cli import ladder_game
 from ergodiac.cli.ladder_game import Task, play_apart
 from ergodiac.cli.problem import Problem
 from ergodiac.core.clock import Clock
+from ergodiac.core.replay_file import read_replay
 from ergodiac.engine import BotEntry, MatchRequest
+from ergodiac.engine.supervisor import Fence
 
 CLOCK = Clock(handshake_ms=60_000, per_move_ms=60_000, bank_ms=0)
 GAME = """
@@ -83,3 +92,40 @@ def test_a_bot_that_does_not_start_is_blamed(task):
 def test_a_game_that_cannot_be_tried_is_a_problem(task):
     with pytest.raises(Problem, match="there is no game called 'chess'"):
         play_apart(task("chess"), 120)
+
+
+def test_a_ranked_game_reuses_a_good_trial(task, folder, monkeypatch):
+    if sys.platform != "linux":
+        pytest.skip("the fence needs Linux")
+    try:
+        fence = Fence()
+        if fence.problems or fence.cores < 2:
+            pytest.skip(f"the game needs two fenced cores: {fence.problems}")
+    except OSError as error:
+        pytest.skip(f"there is no fence here: {error}")
+
+    packages = folder / "packages"
+    shutil.copytree(Path(sdk.__file__).parent, packages / "ergodiac" / "sdk")
+    made = task()
+    request = made.request.model_copy(update={"ranked": True, "packages": packages})
+    made = Task(
+        game=made.game, config=made.config, request=request, folder=made.folder, fence_holds=True
+    )
+    monkeypatch.setattr(
+        sys, "stdin", SimpleNamespace(buffer=io.BytesIO(made.model_dump_json().encode()))
+    )
+    monkeypatch.setattr(
+        ladder_game, "best_launcher", lambda: pytest.fail("the fence was tried again")
+    )
+
+    assert ladder_game.main() == 0
+    replay = read_replay(made.folder / "replay.jsonl")
+    assert replay.result is not None
+    assert replay.result.status == "completed"
+    assert replay.header is not None
+    assert replay.header.ranked
+    assert replay.header.supervisor is not None
+    assert replay.header.supervisor["launcher"] == "fence"
+    assert replay.header.supervisor["protections"] == dict.fromkeys(
+        fence.protections.__dataclass_fields__, True
+    )

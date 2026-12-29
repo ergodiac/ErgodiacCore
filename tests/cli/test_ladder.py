@@ -9,11 +9,13 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from ergodiac.cli import ladder, ladder_game, main
 from ergodiac.cli.ladder_folder import LadderFolder
+from ergodiac.core.outcome import Outcome
 from ergodiac.core.replay import Fault, Result
 from ergodiac.engine.ladder import LadderStore
 
@@ -197,3 +199,120 @@ def test_a_game_without_a_replay_has_no_header(place, monkeypatch):
     assert main(["ladder", ".", "--rounds", "1"]) == 2
     with LadderStore(place / "ladder.sqlite", "take_stones", 2) as store:
         assert [game.header for game in store.games()] == [None] * 3
+
+
+def _ranked(place):
+    settings = place / "ladder.toml"
+    settings.write_text("ranked = true\n" + settings.read_text())
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="the ladder only tries the fence on Linux")
+@pytest.mark.parametrize(
+    ("starts", "void_first", "trials"),
+    [
+        pytest.param([0, 1, 2, 3], False, [0], id="reuse"),
+        pytest.param([0, 1799, 1800, 1801], False, [0, 1800], id="expiry"),
+        pytest.param([0, 1, 2], True, [0, 1], id="void"),
+    ],
+)
+def test_a_ranked_ladder_renews_its_trial(place, monkeypatch, starts, void_first, trials):
+    _ranked(place)
+    now = 0
+    tried = []
+    played = []
+
+    def fence():
+        tried.append(now)
+        return SimpleNamespace(problems={})
+
+    def play(task, _seconds):
+        nonlocal now
+        assert task.fence_holds
+        assert tried
+        assert now - tried[-1] < 1800
+        played.append(now)
+        if len(played) < len(starts):
+            now = starts[len(played)]
+        if len(played) == 1 and void_first:
+            return None, Result(
+                status="void", outcome=None, faults=(Fault(seat=0, code="not_started"),)
+            )
+        return None, Result(status="completed", outcome=Outcome(scores=(1, 0), reason="done"))
+
+    monkeypatch.setattr(ladder, "Fence", fence, raising=False)
+    monkeypatch.setattr(ladder, "time", SimpleNamespace(monotonic=lambda: now), raising=False)
+    monkeypatch.setattr(ladder, "play_apart", play)
+    assert main(["ladder", ".", "--rounds", "2"]) == 0
+    assert played == starts
+    assert tried == trials
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="the ladder only tries the fence on Linux")
+def test_a_trial_problem_leaves_the_refusal_to_the_game(place, monkeypatch, capsys):
+    _ranked(place)
+    tried = []
+
+    def fence():
+        tried.append(True)
+        return SimpleNamespace(problems={"no_network": "the probe could reach the network"})
+
+    monkeypatch.setattr(ladder, "Fence", fence, raising=False)
+    # The game has to find the missing tools for itself.
+    monkeypatch.setenv("PATH", str(place))
+    assert main(["ladder", ".", "--rounds", "1"]) == 2
+    errors = capsys.readouterr().err
+    assert "the user's systemd does not answer" in errors
+    assert "a ranked match needs more protection. Missing: children_end" in errors
+    assert tried == [True]
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="there is no fence trial on other systems")
+def test_only_playing_ranked_games_tries_the_fence(place, monkeypatch):
+    tried = []
+    played = []
+
+    def fence():
+        tried.append(True)
+        return SimpleNamespace(problems={})
+
+    def play(task, _seconds):
+        played.append(task.fence_holds)
+        return None, Result(status="completed", outcome=Outcome(scores=(1, 0), reason="done"))
+
+    monkeypatch.setattr(ladder, "Fence", fence, raising=False)
+    monkeypatch.setattr(ladder, "play_apart", play)
+    assert main(["ladder", ".", "--rounds", "1"]) == 0
+    _ranked(place)
+    assert main(["ladder", ".", "--show"]) == 0
+    assert main(["ladder", ".", "--resume", "a"]) == 0
+    assert tried == []
+    assert main(["ladder", ".", "--rounds", "1"]) == 0
+    assert tried == [True]
+    assert played == [False, False, True, True]
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="the fence runs systemctl on Linux")
+@pytest.mark.parametrize(("name", "status"), [("SIGINT", 130), ("SIGTERM", 143)])
+def test_a_signal_during_the_fence_trial(place, monkeypatch, capsys, name, status):
+    _ranked(place)
+    # Interrupt the trial while its systemctl is still running.
+    tool = place / "systemctl"
+    tool.write_text(
+        f"#!{sys.executable}\n"
+        "import os, signal, time\n"
+        "from pathlib import Path\n"
+        "Path('systemctl.pid').write_text(str(os.getpid()))\n"
+        f"os.kill(os.getppid(), signal.{name})\n"
+        "time.sleep(10)\n"
+    )
+    tool.chmod(0o700)
+    monkeypatch.setenv("PATH", str(place))
+    monkeypatch.setattr(ladder, "play_apart", lambda *_: pytest.fail("the trial was stopped"))
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        assert main(["ladder", ".", "--rounds", "1"]) == status
+    finally:
+        signal.signal(signal.SIGINT, before)
+    assert "There are no results yet" in capsys.readouterr().out
+    with pytest.raises(ProcessLookupError):
+        os.kill(int((place / "systemctl.pid").read_text()), 0)

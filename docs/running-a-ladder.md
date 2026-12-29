@@ -100,6 +100,10 @@ Without `ranked = true`, bots are ordinary programs. They can read your files, a
 it, every bot is behind [the fence](running-a-match.md#can-a-bot-read-my-files), which needs Linux and a
 processor core for each player.
 
+A ranked ladder tries the fence before the first game and again after 30 minutes, or after a game
+that does not finish. If something changes on the computer in between, such as a system update,
+up to 30 minutes of games may miss the change. Keep the system as it is while a ranked ladder runs.
+
 Behind the fence, a bot has only what comes with Python, and not even `ergodiac.sdk`. Offer it in the folder
 `packages`, as in [Packages for the bots](running-a-match.md#packages-for-the-bots). **Without it, bots that
 use the SDK do not start**, and get no points for it. So try one round with your own bots before you
