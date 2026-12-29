@@ -6,6 +6,7 @@
 #   scripts/check.sh rust       format, lint, tests and dependencies
 #   scripts/check.sh repo       guards, commits, licences, advisories and secrets
 #   scripts/check.sh wheels     build the wheels and test them in clean environments
+#   scripts/check.sh supervisor run the engine and command tests with the Rust supervisor (Linux)
 #
 # Several parts can be named at once. On Windows, run it in Git Bash.
 # The Rust and repo parts need the tools from scripts/install_tools.sh.
@@ -33,7 +34,7 @@ check_python() {
   step uv run --no-sync ruff check .
   step uv run --no-sync scripts/check_types.py
   step uv run --no-sync lint-imports
-  HYPOTHESIS_PROFILE=ci step uv run --no-sync pytest
+  ERGODIAC_SUPERVISOR=python HYPOTHESIS_PROFILE=ci step uv run --no-sync pytest
 }
 
 check_rust() {
@@ -66,10 +67,42 @@ check_wheels() {
   esac
 }
 
-[ $# -gt 0 ] || set -- python rust repo wheels
+check_supervisor() (
+  if [ "$(uname -s)" != Linux ]; then
+    echo "The Rust supervisor check needs Linux." >&2
+    exit 1
+  fi
+  # Keep the optional wheel out of the developer's usual environment.
+  mkdir -p .tools
+  work=$(mktemp -d "$PWD/.tools/supervisor.XXXXXX")
+  trap 'rm -rf "$work"' EXIT
+  export UV_PROJECT_ENVIRONMENT="$work/venv" ERGODIAC_SUPERVISOR=rust
+  step uv sync --quiet --locked --all-packages
+  step uv build --wheel --out-dir "$work" packages/native
+  step uv pip install --no-deps --python "$UV_PROJECT_ENVIRONMENT/bin/python" \
+    "$work"/ergodiac_native-*.whl
+  implementation=$(uv run --no-sync python -c '
+from ergodiac.engine.supervisor import PlainLauncher, make_supervisor
+print(make_supervisor([], PlainLauncher()).report["implementation"])
+')
+  if [ "$implementation" != rust ]; then
+    echo "Expected the Rust supervisor, got $implementation." >&2
+    exit 1
+  fi
+  printf 'Supervisor implementation: %s\n' "$implementation"
+  HYPOTHESIS_PROFILE=ci step uv run --no-sync pytest tests/engine tests/cli
+)
+
+if [ "$#" -eq 0 ]; then
+  set -- python rust repo wheels
+  case "$(uname -s)" in
+    Linux) set -- "$@" supervisor ;;
+    *) echo "The Rust supervisor check is only run on Linux." ;;
+  esac
+fi
 for part in "$@"; do
   case "$part" in
-    python | rust | repo | wheels) "check_$part" ;;
+    python | rust | repo | wheels | supervisor) "check_$part" ;;
     *)
       echo "unknown part: $part" >&2
       exit 2

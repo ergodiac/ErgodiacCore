@@ -14,7 +14,7 @@ design are recorded in [docs/adr/](docs/adr/).
 ## Set up
 
 You need [uv](https://docs.astral.sh/uv/), which also installs Python. You need
-[Rust](https://rustup.rs/) only to work on `crates/` or `packages/native`.
+[Rust](https://rustup.rs/) to work on `crates/` or `packages/native` and to run the `supervisor` check.
 
 ```sh
 uv sync --all-packages       # create .venv with every Python package and the tools
@@ -23,8 +23,9 @@ sh scripts/check.sh python   # format, lint, types, imports and tests
 ```
 
 `scripts/check.sh` with no arguments runs everything that CI runs. The `rust` and `repo` parts
-need two more tools, which `sh scripts/install_tools.sh` downloads into `.tools/` on Linux. On
-Windows, run the scripts in Git Bash.
+need two more tools, which `sh scripts/install_tools.sh` downloads into `.tools/` on Linux.
+`sh scripts/check.sh supervisor` runs the engine and command tests with the Rust supervisor in a
+separate environment. It runs only on Linux. On Windows, run the scripts in Git Bash.
 
 CI tests pull requests on Linux and Windows. It tests macOS after the merge, because GitHub's macOS
 runners are often unavailable. The tests use Python 3.12, the oldest version that every package
