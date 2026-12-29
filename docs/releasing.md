@@ -23,8 +23,8 @@ A stage starts only when the one before it has finished, so everything on PyPI c
 any moment. No password is stored: GitHub proves to PyPI which workflow is asking (*trusted
 publishing*), and PyPI answers with a key that lasts 15 minutes.
 
-`ergodiac-native` is not published. It is a placeholder that no package needs, and PyPI refuses the
-wheel that our build makes (its name ends in `linux_x86_64`, and PyPI wants `manylinux`).
+`ergodiac-native` is optional and contains the Rust supervisor. It is still unpublished because
+PyPI refuses the wheel our build makes. Its name ends in `linux_x86_64`, and PyPI wants `manylinux`.
 
 ## Once, before the first release
 

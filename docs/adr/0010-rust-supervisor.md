@@ -37,8 +37,8 @@ Option 1. The fence stays in Python, and there is only one.
 
 The Python version of the left column stays. Windows and macOS use only that.
 
-- **A plan and a starter.** `Launcher.launch` does two things today: it decides how a bot is started, and it
-  starts it. These come apart. A launcher makes a *plan*, which is plain data: the command, the environment, the
+- **A plan and a starter.** `Launcher.launch` used to decide how to start a bot and then start it.
+  A launcher now makes a *plan*, which is plain data: the command, the environment, the
   folder, and what to hand over in files without a name. A *starter* carries it out, in Python or in Rust. The
   trial of the fence uses the same supervisor as the match. Otherwise it would say nothing about the match.
 - **`Launched.process` goes.** It is a `subprocess.Popen`, which Rust cannot give. The supervisor reports the
@@ -64,13 +64,12 @@ The Python version of the left column stays. Windows and macOS use only that.
   may use only the public interface. What only one version has is tested in a file of its own.
 - One Rust thread serves all the bots of a match. So nothing on it may wait: not the question to systemd why a
   bot ended, and not a slow disk that takes the copies for authors.
-- The fence ends a bot together with the *thread* that started it. The trial uses that today: it lets such a
-  thread end, and looks whether the bot has gone. If a Rust thread starts the bots, the trial must check in
-  another way that they end with the runner.
+- The fence ends a bot together with the thread that started it. To check that a bot ends with the
+  whole runner, the trial kills a separate runner and checks that the bot has gone. This works
+  with either supervisor.
 - A signal such as Ctrl+C must still reach Python while the match loop waits inside Rust.
 - `rustix` holds much `unsafe` code, and we trust its authors with it.
 - Whoever writes a launcher of their own must change it. Nothing has been published yet.
-- Until the Rust version is there, nothing changes for anybody.
 
 We would look at this again if a fault in the module ends a runner, or if somebody finds a way from the lines of
 a bot to the memory of the runner. A program of its own would then be worth its price.
