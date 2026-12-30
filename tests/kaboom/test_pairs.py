@@ -313,6 +313,23 @@ def test_several_owed_cards_go_to_the_places_in_the_order_given():
     assert scene.hand(1) == "As Qh -"
 
 
+def test_whoever_was_the_first_to_owe_a_card_gives_first():
+    # Seat 1 tries first, but wrongly. Seat 2 owes a card before seat 1 does, and one more after it.
+    scene = Scene("8h 2c - -", "3c 4c - -", "5c 6c 7c -", "8c 8d 9h -", deck="8s 9c 9d")
+
+    scene.go("pair", {1: pairs((0, 1), (3, 0)), 2: pairs((0, 0), (3, 1))})
+    scene.go(
+        "give",
+        {1: {"kind": "give", "positions": [0]}, 2: {"kind": "give", "positions": [2, 0]}},
+    )
+
+    assert scene.heard("given") == [
+        {"seat": 2, "pos": 2, "place": {"seat": 0, "pos": 0}},
+        {"seat": 2, "pos": 0, "place": {"seat": 3, "pos": 1}},
+        {"seat": 1, "pos": 0, "place": {"seat": 3, "pos": 0}},
+    ]
+
+
 def test_a_fault_when_a_card_is_owed_chooses_at_random():
     given: set[str] = set()
     for seed in range(12):

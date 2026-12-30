@@ -58,7 +58,8 @@ Everybody sees which position it was. Only its owner sees the card.
 
 ## 3. A turn
 
-3.1 The active player draws the top card of the deck and looks at it.
+3.1 The active player draws the top card of the deck and looks at it. The turn counts from its
+start, before the draw. So a turn in which there is no card left to draw (11.4) counts too.
 
 3.2 The player either **places** it on the pile, or **swaps** it: the drawn card goes face down into
 one of the player's positions that holds a card, and the old card goes on the pile. Everybody sees
@@ -112,7 +113,9 @@ Whoever lost a contest for this card does not get it back.
 1. The paired cards leave their hands.
 2. Everybody who owes cards chooses, all at the same time, which of their own cards go to the places
    they owe. Whoever has fewer cards than they owe gives all of them, in the order of the pairs. The
-   rest is forgotten, and those places stay empty.
+   rest is forgotten, and those places stay empty. The cards move one player after the other:
+   whoever was the first to owe a card comes first, with all of their cards. Cards that are chosen
+   at random (8.4) are chosen in the same order.
 3. Penalty cards are dealt: first for wrong tries, in the order in which they were tried, and then
    for faults (8.3), by seat.
 

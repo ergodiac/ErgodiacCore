@@ -262,6 +262,14 @@ def test_play_ends_when_no_card_can_be_drawn():
     assert scene.game.outcome().scores == (1, 2)
 
 
+def test_a_turn_without_a_card_to_draw_counts():
+    scene = Scene("As -", "2s -", deck="", pile="Ks")
+
+    assert scene.match.turns == [1, 0]
+    assert scene.heard("turn") == [{"seat": 0}]
+    assert scene.heard("drew") == []
+
+
 def test_play_ends_after_a_round_whose_penalties_cannot_be_dealt():
     scene = Scene("2d - -", "5h Kc -", "Qd - -", deck="6s")
 
