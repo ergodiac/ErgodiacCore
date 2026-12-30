@@ -95,6 +95,7 @@ def during_apply(mistake) -> dict[str, object]:
         ({"to_act": answer([0])}, "to_act must return a dict"),
         ({"to_act": answer({})}, "to_act returned nobody, but is_over is False"),
         ({"to_act": answer({2: "take"})}, "to_act has a seat .* from 0 to 1"),
+        ({"to_act": answer({3: "take"})}, "to_act has a seat .* from 0 to 1"),
         ({"to_act": answer({-1: "take"})}, "to_act has a seat .* from 0 to 1"),
         ({"to_act": answer({"0": "take"})}, "to_act has a seat that is not a whole number"),
         ({"to_act": answer({True: "take"})}, "to_act has a seat that is not a whole number"),
@@ -143,6 +144,8 @@ def during_apply(mistake) -> dict[str, object]:
         (during_apply(lambda self: self.emit("a", {"b": {1}})), "emit: a.b is a set"),
         (during_apply(lambda self: self.emit("a", visible_to=1)), "emit: a needs visible_to"),
         (during_apply(lambda self: self.emit("a", visible_to=[2])), "emit: a needs visible_to"),
+        (during_apply(lambda self: self.emit("a", visible_to=[3])), "emit: a needs visible_to"),
+        (during_apply(lambda self: self.emit("a", visible_to=[-1])), "emit: a needs visible_to"),
         (during_apply(lambda self: self.debug(5)), "debug needs text"),
     ],
 )
@@ -345,12 +348,15 @@ def test_a_player_who_forfeited_is_added_to_the_result_and_not_asked_again():
         self.over = not turn.forfeits
         self.turn = 1 - next(iter(turn.forfeits), 0)
 
+    def outcome(self):
+        return Outcome(scores=(0, 0), reason="x", forfeits=(self.turn,))
+
     members: dict[str, Any] = {"apply": apply, "is_over": lambda self: getattr(self, "over", False)}
-    host = connect(game(**members))
+    host = connect(game(**members, outcome=outcome))
     [first] = host.start(2, SEED).requests
     [second] = host.step([Reply(seat=first.seat, forfeit=True)]).requests
     assert second.seat != first.seat
-    assert host.stop().forfeits == (first.seat,)
+    assert host.stop().forfeits == (0, 1)
 
     host = connect(game(is_over=answer(value=False), apply=answer(None)))
     [first] = host.start(2, SEED).requests
@@ -485,6 +491,11 @@ def test_the_simplest_action_is_always_legal(legal):
     assert (action is None) == all(rule.free for rule in legal)
     if action is not None:
         assert violation(action, legal) is None
+
+
+def test_the_simplest_action_takes_the_first_values():
+    two = some_of(["c", "d"], at_most=3, at_least=2, repeats=True)
+    assert simplest([allow("a", x=one_of("abc"), y=two)]) == {"kind": "a", "x": "a", "y": ["c"] * 2}
 
 
 @given(st.recursive(PLAIN, lambda v: st.lists(v) | st.dictionaries(st.text("ab"), v), max_leaves=9))

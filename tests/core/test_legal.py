@@ -302,6 +302,8 @@ def test_the_decimals_agree_with_the_shortest_way_to_write_a_number(places, data
         {"min": 0, "max": 1, "integer": False, "places": 0},
         {"min": 0, "max": 1, "integer": False, "places": 16},
         {"min": 0, "max": 1.005, "integer": False, "places": 2},
+        {"min": 0, "max": 1.006, "integer": False, "places": 2},
+        {"min": 0, "max": 2**53 / 100, "integer": False, "places": 2},
         {"min": 0, "max": 2**53 // 100 + 1, "integer": False, "places": 2},
         {"max_items": 1001, "each": {"x": {"options": [1]}}},
         {"min_items": 2, "max_items": 1, "each": {"x": {"options": [1]}}},

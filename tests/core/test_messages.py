@@ -208,7 +208,7 @@ def action(value: bytes) -> bytes:
         (b"{'type':'ready'}", "not_json", "character 2"),
         (b'{"type":"ready"}{"type":"ready"}', "not_json", "character 17"),
         (b'{"type":"ready","type":"ready"}', "duplicate_key", '"type" twice'),
-        (action(b'{"y":1,"y":1}'), "duplicate_key", '"y" twice'),
+        (action(b'{"x":1,"y":1,"y":1}'), "duplicate_key", '"y" twice'),
         (action(b"NaN"), "bad_number", "NaN"),
         (action(b"-Infinity"), "bad_number", "-Infinity"),
         (action(b"1e999"), "bad_number", "too large"),
@@ -283,7 +283,7 @@ def test_a_long_key_does_not_hide_the_explanation():
     key = "\N{GRINNING FACE}" * 64
     with pytest.raises(BadMessage, match="not permitted") as caught:
         decode_reply(json.dumps({"type": "ready", key: 1}).encode())
-    assert r'"\ud83d\ude00' in caught.value.reason
+    assert f'"{r"\ud83d\ude00" * 5}"' in caught.value.reason
 
 
 def test_a_reason_is_cut_to_200_characters():
