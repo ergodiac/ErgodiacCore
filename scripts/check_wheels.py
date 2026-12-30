@@ -14,6 +14,9 @@ from repo_files import ROOT, run
 
 SDK_PYTHON = "3.11"
 PYTHON = "3.12"
+# Both are pinned, so that the same code gives the same wheel. `maturin[zig]` alone takes any Zig.
+MATURIN = "maturin[zig]==1.17.3"
+ZIG = "ziglang==0.17.1"
 # `ergodiac` and `ergodiac.games` are shared by several distributions. An __init__.py in either one
 # hides the packages that other distributions install there.
 NAMESPACES = ("ergodiac/__init__.py", "ergodiac/games/__init__.py")
@@ -77,10 +80,48 @@ def build(folder: Path, *, native: bool) -> dict[str, Path]:
 
     Returns:
         The wheels by distribution name.
+
+    Raises:
+        ValueError: If the native build produces the wrong wheel or an old native wheel is present.
     """
     _ = run("uv", "build", "--quiet", "--wheel", "--all-packages", "--out-dir", str(folder))
     if native:
-        _ = run("uv", "build", "--quiet", "--wheel", "--out-dir", str(folder), "packages/native")
+        # Check only fresh output before moving the wheel to the requested folder.
+        with tempfile.TemporaryDirectory(dir=folder) as temporary:
+            _ = run(
+                "uvx",
+                "--directory",
+                "packages/native",
+                "--from",
+                MATURIN,
+                "--with",
+                ZIG,
+                "maturin",
+                "build",
+                "--release",
+                "--zig",
+                "--compatibility",
+                "manylinux_2_28",
+                "--out",
+                temporary,
+            )
+            built = sorted(Path(temporary).glob("ergodiac_native-*.whl"))
+            if len(built) != 1:
+                message = f"expected one freshly built ergodiac-native wheel, found {built}"
+                raise ValueError(message)
+            wheel = built[0]
+            if not wheel.name.endswith(
+                ("-manylinux_2_28_x86_64.whl", "-manylinux_2_28_aarch64.whl")
+            ):
+                message = f"{wheel.name} has the wrong platform tag, expected manylinux_2_28"
+                raise ValueError(message)
+            destination = folder / wheel.name
+            if stale := sorted(
+                path.name for path in folder.glob("ergodiac_native-*.whl") if path != destination
+            ):
+                message = f"remove the existing ergodiac-native wheels from {folder}: {stale}"
+                raise ValueError(message)
+            _ = wheel.replace(destination)
     return {
         wheel.name.partition("-")[0].replace("_", "-"): wheel
         for wheel in sorted(folder.glob("*.whl"))
