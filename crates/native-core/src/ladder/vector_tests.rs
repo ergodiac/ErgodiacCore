@@ -41,14 +41,13 @@ fn ending(value: &Value) -> Ending {
         let higher_wins = value["higher_score_wins"].as_bool().unwrap();
         return Ending::Completed(ranks(&scores, higher_wins).unwrap());
     }
-    if value["did_not_start"].is_array() {
-        return Ending::DidNotStart(list(&value["did_not_start"], count));
+    if value["host_fault"].as_bool() == Some(true) {
+        return Ending::HostFault;
     }
     if value["game_error"].is_boolean() {
         return Ending::GameError;
     }
-    assert!(value["host_fault"].as_bool().unwrap());
-    Ending::HostFault
+    Ending::DidNotStart(list(&value["did_not_start"], count))
 }
 
 /// The results of one entry, in the order of play.

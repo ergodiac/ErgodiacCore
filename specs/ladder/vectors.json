@@ -212,9 +212,9 @@
         {"block": 29, "players": [["bob", 1], ["\u00e9mile", 1], ["Ada", 1], ["x-10", 3], ["x-1", 2]], "scores": [3, 3, 1, 3, 1], "higher_score_wins": true}
       ],
       "leaderboard": [
-        {"name": "\u00e9mile", "rating": "4000b981dae6076c", "low": "3ff5f9f21cb5d428", "high": "4006760aa77124c4", "place": 1, "best": 1, "worst": 4, "games": 34, "current": 16, "provisional": false},
-        {"name": "ada", "rating": "4000000000000000", "low": "3ff8c1d1cc08eae1", "high": "40039f1719fb8a90", "place": 2, "best": 1, "worst": 4, "games": 25, "current": 14, "provisional": false},
-        {"name": "bob", "rating": "3ffc690690690690", "low": "3fee54f7a6d7c8b2", "high": "4004d3c8a6b31464", "place": 3, "best": 1, "worst": 4, "games": 28, "current": 2, "provisional": false},
+        {"name": "\u00e9mile", "rating": "40017c1f07c1f07c", "low": "3ff9012f2ba7022e", "high": "400677a679b05fe1", "place": 1, "best": 1, "worst": 4, "games": 33, "current": 15, "provisional": false},
+        {"name": "ada", "rating": "4000666666666666", "low": "3ff840b6e6c66052", "high": "4004ac7159699ca3", "place": 2, "best": 1, "worst": 4, "games": 24, "current": 14, "provisional": false},
+        {"name": "bob", "rating": "3ffd4320fedcba99", "low": "3ff08a5dd786882f", "high": "4004fdf213197682", "place": 3, "best": 1, "worst": 4, "games": 27, "current": 2, "provisional": false},
         {"name": "Ada", "rating": "3ffa33f128cfc4a3", "low": "3fee96ad6c4e6f2c", "high": "40028e45cdbc28d8", "place": 4, "best": 1, "worst": 4, "games": 28, "current": 5, "provisional": false}
       ],
       "tables": [],
@@ -251,11 +251,11 @@
         {"block": 6, "players": [["ada", 1], ["bob", 3]], "scores": [9, 2], "higher_score_wins": true}
       ],
       "leaderboard": [
-        {"name": "ada", "rating": "3ff0000000000000", "low": "3ff0000000000000", "high": "3ff0000000000000", "place": 1, "best": 1, "worst": 2, "games": 6, "current": 1, "provisional": true},
+        {"name": "ada", "rating": "3ff0000000000000", "low": "3ff0000000000000", "high": "3ff0000000000000", "place": 1, "best": 1, "worst": 3, "games": 6, "current": 1, "provisional": true},
+        {"name": "Zed", "rating": "3fe8000000000000", "low": "3fd0a3d70a3d70a4", "high": "3ff0000000000000", "place": 2, "best": 1, "worst": 4, "games": 2, "current": 1, "provisional": true},
         {"name": "zoe", "rating": "3fe8000000000000", "low": "3fd0a3d70a3d70a4", "high": "3ff0000000000000", "place": 2, "best": 1, "worst": 4, "games": 3, "current": 1, "provisional": true},
-        {"name": "Zed", "rating": "3fe0000000000000", "low": "3f847ae147ae1480", "high": "3fefae147ae147ae", "place": 3, "best": 2, "worst": 5, "games": 3, "current": 1, "provisional": true},
         {"name": "\uff5etilde", "rating": "3fd3333333333333", "low": "0000000000000000", "high": "3fe79b1cae39cf5e", "place": 4, "best": 2, "worst": 5, "games": 6, "current": 4, "provisional": true},
-        {"name": "bob", "rating": "3f92492492492492", "low": "0000000000000000", "high": "3fa9b576f5211a13", "place": 5, "best": 3, "worst": 5, "games": 10, "current": 3, "provisional": true}
+        {"name": "bob", "rating": "3f92492492492492", "low": "0000000000000000", "high": "3fa9b576f5211a13", "place": 5, "best": 4, "worst": 5, "games": 10, "current": 3, "provisional": true}
       ],
       "tables": [["\uff5etilde", "ada"], ["Zed", "zoe"]],
       "seats_of_first_table": [["\uff5etilde", "ada"], ["ada", "\uff5etilde"]]
@@ -394,7 +394,7 @@
         {"name": "x-2", "rating": "4000000000000000", "low": "3ffc1b72efe8672e", "high": "4001f246880bcc69", "place": 1, "best": 1, "worst": 1, "games": 18, "current": 10, "provisional": false},
         {"name": "x-1", "rating": "3ff5add3c0ca4588", "low": "3ff2caacfb47798d", "high": "3ff890fa864d1183", "place": 2, "best": 2, "worst": 4, "games": 20, "current": 2, "provisional": false},
         {"name": "ada2", "rating": "3ff5249249249249", "low": "3fecff9c5d729ff3", "high": "3ffbc956638fd498", "place": 3, "best": 2, "worst": 4, "games": 28, "current": 7, "provisional": false},
-        {"name": "\ud83d\ude00", "rating": "3ff2c30c30c30c30", "low": "3fe5ec861d3e9f53", "high": "3ffa8fd552e6c8b6", "place": 4, "best": 2, "worst": 4, "games": 25, "current": 7, "provisional": false}
+        {"name": "\ud83d\ude00", "rating": "3ff36db6db6db6db", "low": "3fe757514f1b9e38", "high": "3ffb2fc50f4d9e9a", "place": 4, "best": 2, "worst": 4, "games": 24, "current": 7, "provisional": false}
       ],
       "tables": [["\ud83d\ude00", "x-1", "x-2", "ada2"]],
       "seats_of_first_table": [["\ud83d\ude00", "x-1", "x-2", "ada2"], ["ada2", "\ud83d\ude00", "x-1", "x-2"], ["x-2", "ada2", "\ud83d\ude00", "x-1"], ["x-1", "x-2", "ada2", "\ud83d\ude00"]]
@@ -591,12 +591,12 @@
       ],
       "leaderboard": [
         {"name": "\uff5etilde", "rating": "4000000000000000", "low": "4000000000000000", "high": "4000000000000000", "place": 1, "best": 1, "worst": 3, "games": 9, "current": 6, "provisional": true},
-        {"name": "x-2", "rating": "3fef99999999999a", "low": "3fd607b525fe30f6", "high": "3ffa17ac501a0d5c", "place": 2, "best": 2, "worst": 7, "games": 13, "current": 3, "provisional": false},
-        {"name": "ada2", "rating": "3feeaaaaaaaaaaab", "low": "0000000000000000", "high": "4000000000000000", "place": 3, "best": 1, "worst": 7, "games": 6, "current": 2, "provisional": true},
+        {"name": "ada2", "rating": "3ff7000000000000", "low": "3fe870a3d70a3d71", "high": "4000000000000000", "place": 2, "best": 1, "worst": 6, "games": 5, "current": 1, "provisional": true},
+        {"name": "x-2", "rating": "3fef99999999999a", "low": "3fd607b525fe30f6", "high": "3ffa17ac501a0d5c", "place": 3, "best": 2, "worst": 7, "games": 13, "current": 3, "provisional": false},
         {"name": "\ud83d\ude00", "rating": "3feaaaaaaaaaaaab", "low": "3fd49ae7f0d720ea", "high": "3ff583f0ae74e270", "place": 4, "best": 2, "worst": 7, "games": 13, "current": 8, "provisional": false},
         {"name": "ada", "rating": "3fe9999999999999", "low": "3fd190569402587a", "high": "3ff53583f499037a", "place": 5, "best": 2, "worst": 7, "games": 11, "current": 6, "provisional": true},
         {"name": "x-10", "rating": "3fe0000000000000", "low": "0000000000000000", "high": "4000000000000000", "place": 6, "best": 1, "worst": 7, "games": 1, "current": 0, "provisional": true},
-        {"name": "bob", "rating": "3fd5b6db6db6db6e", "low": "3fbaec183cee5c62", "high": "3fe2595866190fe2", "place": 7, "best": 2, "worst": 7, "games": 10, "current": 3, "provisional": true}
+        {"name": "bob", "rating": "3fd5b6db6db6db6e", "low": "3fbaec183cee5c62", "high": "3fe2595866190fe2", "place": 7, "best": 3, "worst": 7, "games": 10, "current": 3, "provisional": true}
       ],
       "tables": [["x-10", "\uff5etilde", "bob"]],
       "seats_of_first_table": [["x-10", "\uff5etilde", "bob"], ["bob", "x-10", "\uff5etilde"], ["\uff5etilde", "bob", "x-10"]]
@@ -659,13 +659,13 @@
         {"name": "Zed", "rating": "3ffccccccccccccd", "low": "3ff3e86c7b9f243e", "high": "4002d8968efd3aae", "place": 2, "best": 1, "worst": 12, "games": 10, "current": 5, "provisional": false},
         {"name": "\ud83d\ude00", "rating": "3ffa492492492492", "low": "3feaf8af8af8af89", "high": "40038af8af8af8b0", "place": 3, "best": 1, "worst": 12, "games": 7, "current": 3, "provisional": false},
         {"name": "x-1", "rating": "3ffa38e38e38e38e", "low": "3ff19d97003179b4", "high": "40016a180e2026b4", "place": 4, "best": 1, "worst": 12, "games": 18, "current": 5, "provisional": false},
+        {"name": "Ada", "rating": "3ff8000000000000", "low": "0000000000000000", "high": "4008000000000000", "place": 5, "best": 1, "worst": 12, "games": 3, "current": 1, "provisional": false},
         {"name": "ada2", "rating": "3ff8000000000000", "low": "3ff3851eb851eb85", "high": "3ffc7ae147ae147b", "place": 5, "best": 2, "worst": 12, "games": 7, "current": 2, "provisional": false},
-        {"name": "x-2", "rating": "3ff6000000000000", "low": "3ff3bc9e11b7ef80", "high": "3ff84361ee481080", "place": 6, "best": 2, "worst": 12, "games": 12, "current": 5, "provisional": false},
-        {"name": "\u00e9mile", "rating": "3ff599999999999a", "low": "3feae0b2ea79740e", "high": "3ffdc2d9bdf6792d", "place": 7, "best": 2, "worst": 12, "games": 10, "current": 3, "provisional": false},
-        {"name": "x-10", "rating": "3ff5000000000000", "low": "3ff30a3d70a3d70a", "high": "3ff6f5c28f5c28f6", "place": 8, "best": 2, "worst": 12, "games": 8, "current": 2, "provisional": false},
-        {"name": "zoe", "rating": "3ff4924924924925", "low": "0000000000000000", "high": "400715f15f15f160", "place": 9, "best": 1, "worst": 12, "games": 7, "current": 1, "provisional": false},
-        {"name": "\uff5etilde", "rating": "3ff3800000000000", "low": "3fe947ae147ae148", "high": "3ffa5c28f5c28f5c", "place": 10, "best": 2, "worst": 12, "games": 16, "current": 5, "provisional": false},
-        {"name": "Ada", "rating": "3ff2000000000000", "low": "0000000000000000", "high": "4008000000000000", "place": 11, "best": 1, "worst": 12, "games": 4, "current": 2, "provisional": false},
+        {"name": "x-2", "rating": "3ff6000000000000", "low": "3ff3bc9e11b7ef80", "high": "3ff84361ee481080", "place": 7, "best": 2, "worst": 12, "games": 12, "current": 5, "provisional": false},
+        {"name": "\u00e9mile", "rating": "3ff599999999999a", "low": "3feae0b2ea79740e", "high": "3ffdc2d9bdf6792d", "place": 8, "best": 2, "worst": 12, "games": 10, "current": 3, "provisional": false},
+        {"name": "x-10", "rating": "3ff5000000000000", "low": "3ff30a3d70a3d70a", "high": "3ff6f5c28f5c28f6", "place": 9, "best": 2, "worst": 12, "games": 8, "current": 2, "provisional": false},
+        {"name": "zoe", "rating": "3ff4924924924925", "low": "0000000000000000", "high": "400715f15f15f160", "place": 10, "best": 1, "worst": 12, "games": 7, "current": 1, "provisional": false},
+        {"name": "\uff5etilde", "rating": "3ff3800000000000", "low": "3fe947ae147ae148", "high": "3ffa5c28f5c28f5c", "place": 11, "best": 2, "worst": 12, "games": 16, "current": 5, "provisional": false},
         {"name": "bob", "rating": "3ff0000000000000", "low": "3fe522f6bb72e3ff", "high": "3ff56e84a2468e00", "place": 12, "best": 2, "worst": 12, "games": 10, "current": 4, "provisional": false}
       ],
       "tables": [["zoe", "bob", "ada", "\ud83d\ude00"], ["\u00e9mile", "Ada", "ada2", "Zed"]],
@@ -802,7 +802,7 @@
       ],
       "leaderboard": [
         {"name": "x-1", "rating": "3ff8000000000000", "low": "0000000000000000", "high": "4000000000000000", "place": 1, "best": 1, "worst": 3, "games": 2, "current": 0, "provisional": true},
-        {"name": "zoe", "rating": "3ff0000000000000", "low": "0000000000000000", "high": "4000000000000000", "place": 2, "best": 1, "worst": 3, "games": 3, "current": 2, "provisional": true},
+        {"name": "zoe", "rating": "3ff8000000000000", "low": "0000000000000000", "high": "4000000000000000", "place": 1, "best": 1, "worst": 3, "games": 2, "current": 2, "provisional": true},
         {"name": "\u00e9mile", "rating": "0000000000000000", "low": "0000000000000000", "high": "4000000000000000", "place": 3, "best": 1, "worst": 3, "games": 2, "current": 0, "provisional": true}
       ],
       "tables": [["x-1", "Zed", "\ud83d\ude00"], ["\u00e9mile", "x-10", "zoe"]],
@@ -955,9 +955,9 @@
         {"block": 15, "players": [["x-1", 2], ["bob", 1]], "scores": [1, 0], "higher_score_wins": false}
       ],
       "leaderboard": [
-        {"name": "Zed", "rating": "3fe5555555555555", "low": "3fcd950c83fb72ea", "high": "3ff0000000000000", "place": 1, "best": 1, "worst": 3, "games": 3, "current": 1, "provisional": true},
-        {"name": "x-1", "rating": "3fdb6db6db6db6db", "low": "3f58626055e33500", "high": "3feb6185ab42c540", "place": 2, "best": 1, "worst": 3, "games": 7, "current": 5, "provisional": false},
-        {"name": "bob", "rating": "3fd5555555555555", "low": "0000000000000000", "high": "3fe84f9cb11d2762", "place": 3, "best": 1, "worst": 3, "games": 6, "current": 4, "provisional": false}
+        {"name": "Zed", "rating": "3ff0000000000000", "low": "3ff0000000000000", "high": "3ff0000000000000", "place": 1, "best": 1, "worst": 1, "games": 2, "current": 1, "provisional": true},
+        {"name": "x-1", "rating": "3fe0000000000000", "low": "3fa377d3480802f0", "high": "3feec882cb7f7fd1", "place": 2, "best": 2, "worst": 3, "games": 6, "current": 5, "provisional": false},
+        {"name": "bob", "rating": "3fd5555555555555", "low": "0000000000000000", "high": "3fe84f9cb11d2762", "place": 3, "best": 2, "worst": 3, "games": 6, "current": 4, "provisional": false}
       ],
       "tables": [["x-1", "\u00e9mile"], ["Zed", "bob"]],
       "seats_of_first_table": [["x-1", "\u00e9mile"], ["\u00e9mile", "x-1"]]
@@ -991,7 +991,7 @@
         {"block": 23, "players": [["\u00e9mile", 1], ["zoe", 2]], "game_error": true}
       ],
       "leaderboard": [
-        {"name": "Zed", "rating": "3fe0000000000000", "low": "3fd06ac6750c20a3", "high": "3fe7ca9cc579efae", "place": 1, "best": 1, "worst": 2, "games": 9, "current": 5, "provisional": true},
+        {"name": "Zed", "rating": "3fe2000000000000", "low": "3fd63a43ff6f001c", "high": "3fe8e2de00487ff2", "place": 1, "best": 1, "worst": 2, "games": 8, "current": 5, "provisional": true},
         {"name": "\u00e9mile", "rating": "3fdb6db6db6db6db", "low": "3fc63931eb8b20f8", "high": "3fe5df6a608aee9d", "place": 2, "best": 1, "worst": 2, "games": 7, "current": 1, "provisional": true}
       ],
       "tables": [],
@@ -1071,9 +1071,9 @@
     }
   ],
   "blocks": [
-    {"players": 2, "repeats": 1, "endings": [{"did_not_start": [1], "host_fault": true}], "games": [0]},
+    {"players": 2, "repeats": 1, "endings": [{"did_not_start": [1], "host_fault": true}, {"game_error": true}, {"game_error": true}], "games": [0, 0, 1]},
     {"players": 4, "repeats": 2, "endings": [{"scores": [0, 0, 2, 1], "higher_score_wins": false}, {"scores": [1, 1, 0, 3], "higher_score_wins": false}, {"scores": [1, 2, 1, 1], "higher_score_wins": true}, {"host_fault": true}, {"host_fault": true}, {"host_fault": true}], "games": [0, 1, 2, 3, 3, 3]},
-    {"players": 3, "repeats": 1, "endings": [{"host_fault": true}, {"ranks": [2, 2, 1]}, {"host_fault": true}, {"did_not_start": [2], "host_fault": true}], "games": [0, 0, 1, 1]},
+    {"players": 3, "repeats": 1, "endings": [{"host_fault": true}, {"ranks": [2, 2, 1]}, {"host_fault": true}, {"did_not_start": [2], "host_fault": true}, {"game_error": true}], "games": [0, 0, 1, 1, 2]},
     {"players": 4, "repeats": 1, "endings": [{"scores": [3, 0, 3, 0], "higher_score_wins": false}, {"ranks": [1, 3, 2, 3]}, {"game_error": true}, {"scores": [1, 1, 2, 0], "higher_score_wins": false}], "games": [0, 1, 2, 3]},
     {"players": 2, "repeats": 0, "endings": [{"host_fault": true}, {"scores": [3, 0], "higher_score_wins": false}], "games": [0, 1]},
     {"players": 4, "repeats": 2, "endings": [{"scores": [3, 3, 0, 1], "higher_score_wins": false}, {"scores": [2, 3, 3, 2], "higher_score_wins": true}, {"host_fault": true}, {"ranks": [3, 2, 1, 4]}, {"host_fault": true}, {"ranks": [1, 3, 3, 2]}], "games": [0, 1, 2, 2, 3, 3]},

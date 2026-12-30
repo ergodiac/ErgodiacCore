@@ -93,14 +93,18 @@ class GameResult(OutputModel):
 
     @property
     def failed_starts(self) -> tuple[int, ...]:
-        """The seats whose bot did not start, and so spoiled the game for the others."""
-        if self.result.status == "completed":
+        """The seats whose bot did not start in a game with no host or game fault."""
+        if self.result.status == "completed" or any(
+            fault.code in {"host_fault", "game_error"} for fault in self.result.faults
+        ):
             return ()
-        return tuple(sorted({f.seat for f in self.result.faults if f.seat is not None}))
+        return tuple(
+            sorted({f.seat for f in self.result.faults if f.seat is not None and f.step is None})
+        )
 
     @property
     def host_failed(self) -> bool:
-        """Whether the computer failed, and neither a bot nor the game."""
+        """Whether a failure of the computer voided the game."""
         return self.result.status != "completed" and any(
             fault.code == "host_fault" for fault in self.result.faults
         )
