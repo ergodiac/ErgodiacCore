@@ -47,8 +47,11 @@ rank `r`, each gets `n - r - (k - 1) / 2`.
 | How the game ended | Who gets a result |
 |---|---|
 | It is `completed` | Every player, by 3.2, also those who forfeited |
-| It is `void`, with a fault that has a seat: this bot did not start | Each player with such a fault gets 0 points. The others get no result |
+| It is `void` because one or more bots did not start, with no host or game fault | Each player whose bot did not start gets 0 points. The others get no result |
 | It is `void` for any other reason | Nobody |
+
+A bot that did not start has a fault with a seat and no `step`. A fault with a seat and a step,
+including step 0, happened during play.
 
 3.4 The organiser may **strike out** a game, for example if somebody has tampered with the computer
 that played it. Then nobody has a result from it, and it does not count for 7.1. The block goes on as
@@ -148,18 +151,20 @@ the draws is: the entries, and then the tables by their numbers.
 
 6.3 **When a game has no result.**
 
-- If a bot does not start, the rest of its block is not played.
 - After a fault of the computer (`host_fault`), the game is played again with a new seed, at most
-  `repeats` times. After that it is left out, and the block goes on.
+  `repeats` times. After that it is left out, and the block goes on. This also applies if a bot
+  did not start.
 - After a fault of the game (`game_error`), it is left out, and the block goes on. Nobody is blamed.
+  This also applies if a bot did not start.
+- If a bot does not start and there is no host or game fault, the rest of its block is not played.
 
 6.4 Every game has a new, secret master seed. A ladder never uses one twice.
 
 ## 7. Pausing
 
-7.1 A bot that does not start spoils the game for everybody at its table. A current version is paused
-if its last `failed_in_a_row` results are all failed starts, or if at least `failed` of its last
-`failed_of` results are.
+7.1 A bot gets a failed start only if it gets 0 points for failing to start under 3.3. A current
+version is paused if its last `failed_in_a_row` results are all failed starts, or if at least
+`failed` of its last `failed_of` results are.
 
 7.2 A paused entry plays again when it gets a new version, or when the organiser says so. After that,
 only results that come later count for 7.1.
@@ -184,5 +189,5 @@ A game has one of these endings:
 | Ending | Meaning |
 |---|---|
 | `ranks`, or `scores` with `higher_score_wins` | It is completed |
-| `did_not_start` | The bots in these seats did not start. There may be a fault of the computer as well |
+| `did_not_start` | The bots in these seats did not start. If a host or game fault is also listed, it takes precedence by 6.3 |
 | `game_error`, `host_fault` | Only the game or only the computer failed |
