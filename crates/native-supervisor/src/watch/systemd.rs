@@ -239,8 +239,7 @@ fn systemctl(plan: &mut Plan, args: &[&OsStr], until: i64) -> io::Result<String>
             "systemctl took more than 3 seconds",
         ));
     }
-    // Program::start uses the same spawn lock and search rules as a bot.
-    let (mut program, pipes) = Program::start(plan)?;
+    let (mut program, pipes) = Program::start_systemctl(plan)?;
     drop(pipes.input);
     let mut logs = [
         (Some(pipes.output), Vec::new()),

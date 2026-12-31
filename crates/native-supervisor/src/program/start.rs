@@ -73,6 +73,17 @@ impl Program {
     /// # Errors
     /// Returns an error for an invalid plan or a failure to start or set up the process.
     pub fn start(plan: &Plan) -> io::Result<(Self, Pipes)> {
+        Self::start_program(plan, true)
+    }
+
+    pub(crate) fn start_systemctl(plan: &Plan) -> io::Result<(Self, Pipes)> {
+        // Safe Command cannot close arbitrary descriptors in the child before exec.
+        // The trusted systemctl may therefore inherit descriptors the host leaves open
+        // across exec. Keep the spawn lock so it cannot inherit the bot's own files.
+        Self::start_program(plan, false)
+    }
+
+    fn start_program(plan: &Plan, check_descriptors: bool) -> io::Result<(Self, Pipes)> {
         if plan.processes.is_some() {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
@@ -111,7 +122,7 @@ impl Program {
             .env_clear()
             .envs(plan.environment.iter().map(|(key, value)| (key, value)));
 
-        let (mut child, pipes, status) = spawn(command, plan)?;
+        let (mut child, pipes, status) = spawn(command, plan, check_descriptors)?;
         let pid = Pid::from_child(&child);
         match setup(pid, plan.memory_bytes) {
             Ok(pidfd) => Ok((
@@ -214,7 +225,11 @@ fn give(
     Ok(())
 }
 
-fn spawn(mut command: Command, plan: &Plan) -> io::Result<(Child, Pipes, Option<File>)> {
+fn spawn(
+    mut command: Command,
+    plan: &Plan,
+    check_descriptors: bool,
+) -> io::Result<(Child, Pipes, Option<File>)> {
     let mut inherited = Vec::new();
     for (option, bytes) in &plan.files {
         let mut file = File::from(memfd_create("ergodiac", MemfdFlags::CLOEXEC)?);
@@ -240,7 +255,9 @@ fn spawn(mut command: Command, plan: &Plan) -> io::Result<(Child, Pipes, Option<
 
     let _lock = spawn_lock();
     let child = (|| {
-        check_fds()?;
+        if check_descriptors {
+            check_fds()?;
+        }
         for fd in &inherited {
             fcntl_setfd(fd, FdFlags::empty())?;
         }
