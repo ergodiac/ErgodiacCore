@@ -6,7 +6,7 @@ from typing import Final, final
 from ergodiac.engine.ladder.progress import next_game
 from ergodiac.engine.ladder.rating import Line, leaderboard
 from ergodiac.engine.ladder.results import GameResult, LadderRules
-from ergodiac.engine.ladder.rounds import block_seats, plan_round, should_pause
+from ergodiac.engine.ladder.rounds import block_seats, plan_round
 from ergodiac.engine.ladder.store import LadderStore
 
 __all__ = ["Ladder", "NextGame"]
@@ -84,17 +84,8 @@ class Ladder:
         Returns:
             The names of the entries that are paused because of it.
         """
-        self.store.add(game)
-        failed = {game.players[seat].entry for seat in game.failed_starts}
-        paused: list[str] = []
-        most = max(self.rules.failed_in_a_row, self.rules.failed_of)
-        for entry in self.store.entries():
-            if entry.name not in failed or entry.paused:
-                continue
-            if should_pause(self.store.recent_starts(entry, most), self.rules):
-                self.store.put_entry(entry.model_copy(update={"paused": True}))
-                paused.append(entry.name)
-        return tuple(paused)
+        store = self.store
+        return store._add_with_pauses(game, self.rules)  # pyright: ignore[reportPrivateUsage]  # reason: internal ladder transaction
 
     def resume(self, name: str) -> None:
         """Let a paused entry play again.
