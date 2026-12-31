@@ -10,7 +10,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use rustix::fs::{Access, AtFlags, CWD, MemfdFlags, OFlags, accessat, fcntl_setfl, memfd_create};
 use rustix::io::{Errno, FdFlags, fcntl_dupfd_cloexec, fcntl_setfd};
 use rustix::pipe::{PipeFlags, pipe_with};
-use rustix::process::{Pid, PidfdFlags, Resource, Rlimit, WaitId, pidfd_open, prlimit};
+use rustix::process::{Pid, PidfdFlags, Resource, Rlimit, Signal, WaitId, pidfd_open, prlimit};
 
 use super::{Pipes, Plan, Program, Running, child_status, reap};
 
@@ -62,13 +62,33 @@ fn check_fds() -> io::Result<()> {
     Ok(())
 }
 
+fn check_sigchld() -> io::Result<()> {
+    let status = fs::read_to_string("/proc/thread-self/status")?;
+    let ignored = status
+        .lines()
+        .find_map(|line| line.strip_prefix("SigIgn:"))
+        .and_then(|mask| u64::from_str_radix(mask.trim(), 16).ok())
+        .ok_or_else(|| {
+            io::Error::other("cannot read ignored signals from /proc/thread-self/status")
+        })?;
+    if ignored & (1 << (Signal::CHILD.as_raw() - 1)) != 0 {
+        // The kernel would reap the leader and could release its process group number
+        // before we can safely signal the children in that group.
+        return Err(io::Error::other(
+            "cannot start the program while SIGCHLD is ignored",
+        ));
+    }
+    Ok(())
+}
+
 impl Program {
     /// Start a bot from a thread that lives as long as the match. The fence ends the bot when
     /// that thread exits.
     ///
     /// The caller must keep unrelated descriptors close-on-exec and leave the child's exit
-    /// status to this object. Other code that spawns processes must be kept out of this call
-    /// while it makes the bot's own files inheritable.
+    /// status to this object. This includes keeping SIGCHLD configured so the kernel leaves
+    /// exited children to be reaped. Other code that spawns processes must be kept out of
+    /// this call while it makes the bot's own files inheritable.
     ///
     /// # Errors
     /// Returns an error for an invalid plan or a failure to start or set up the process.
@@ -255,6 +275,7 @@ fn spawn(
 
     let _lock = spawn_lock();
     let child = (|| {
+        check_sigchld()?;
         if check_descriptors {
             check_fds()?;
         }
