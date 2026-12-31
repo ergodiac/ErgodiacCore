@@ -3,7 +3,8 @@
 A game is one Python class. You answer eight questions about it, and the library does the rest: it
 asks the bots, checks their replies, writes the replay and stops games that go wrong.
 
-You need Python and `ergodiac-core`. You do not need to know how bots run or how messages are sent.
+Install Ergodiac as in [Your first bot](your-first-bot.md). You do not need to know how bots run or how
+messages are sent.
 
 ## A whole game
 
@@ -240,9 +241,10 @@ def refuse(self, seat: int, action: Action) -> str | None:
     return None
 ```
 
-Remember that in Python `True` is also an `int`. Say in the game's description what a bot can send,
-because the rule does not tell it. A program cannot make such an action by itself, so a bot gets less
-help. Without `default_action`, a player whose bot fails has to forfeit.
+Remember that in Python `True` is also an `int`. Say what a bot can send in the docstring of the
+game's module or class. `ergodiac games` prints it when you name the game. A program cannot make
+such an action by itself, so a bot gets less help. Without `default_action`, a player whose bot
+fails has to forfeit.
 
 ## Applying a turn
 
@@ -408,7 +410,11 @@ actions here, so play some whole matches with `connect` as well.
 
 The game checker plays many random matches, and looks for the mistakes that are easy to make: a secret
 that leaks, a legal action that fails, a match that never ends, a forfeit that breaks the game.
-Install it with `pip install "ergodiac-engine[check]"`.
+Run this from the folder where you unpacked the copy in [Your first bot](your-first-bot.md):
+
+```sh
+uv pip install "./ErgodiacCore-main/packages/engine[check]"
+```
 
 ```python
 from ergodiac.engine.check import check_game
@@ -442,7 +448,9 @@ really tested, and what was not. A pass means that no match showed a fault, not 
 In some games a random player is out in the first turn. The checker then never sees the later phases,
 and a pass says nothing about them. Write a function that makes sensible moves, and give it as
 `player=`. It gets a `Request` from `ergodiac.core.boundary`, which holds what a bot would get: `seat`,
-`phase`, `observation`, `legal` and `default`. It returns a legal action:
+`phase`, `observation`, `legal` and `default`. It returns a legal action. Add
+`from ergodiac.core.boundary import Request` to your game module, then put the function there too.
+Run the last line in the script that imports the game and calls the checker.
 
 ```python
 def sensible(request: Request) -> dict[str, object]:

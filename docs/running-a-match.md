@@ -1,6 +1,18 @@
 # Running a match
 
-One call plays a match between bots and writes its replay.
+One call plays a match between bots and writes its replay. Start in the folder `bots` from
+[Your first bot](your-first-bot.md), with the environment switched on. Save
+[`examples/take_stones.py`](../examples/take_stones.py) beside your program. Make two bots there:
+
+```sh
+mkdir bots
+ergodiac new bots/ada --game take_stones
+ergodiac new bots/grace --game take_stones
+```
+
+Each folder now has a `bot.py` that uses `ergodiac.sdk`. Before running the program, follow the SDK
+installation steps in [Packages for the bots](#packages-for-the-bots). A bot that uses only the
+standard library can run without the `packages` folder.
 
 ```python
 from pathlib import Path
@@ -10,7 +22,9 @@ from take_stones import TakeStones
 from ergodiac.core.local import connect
 from ergodiac.engine import BotEntry, MatchRequest, run_match
 
+packages = Path("packages")
 request = MatchRequest(
+    packages=packages if packages.is_dir() else None,
     bots=(
         BotEntry(name="Ada", folder=Path("bots/ada")),
         BotEntry(name="Grace", folder=Path("bots/grace")),
@@ -102,15 +116,16 @@ Then set `packages=Path("packages")` in `MatchRequest`. Every bot of the match c
 can change the folder. The replay names the packages and their versions, with a hash of their files, so tell
 participants the same versions. With NumPy, the usual limits are enough.
 
-Bots that use `ergodiac.sdk` need it in the folder as well. It is not published yet, so install it from
-your copy of this repository:
+Bots that use `ergodiac.sdk` need it in the folder as well. It is not published yet. If you followed
+[Your first bot](your-first-bot.md), run this from the folder where you unpacked the repository:
 
 ```sh
-uv pip install --target packages --compile-bytecode --link-mode copy path/to/ErgodiacCore/packages/sdk
-rm packages/*.dist-info/direct_url.json
+uv pip install --target packages --compile-bytecode --link-mode copy ./ErgodiacCore-main/packages/sdk
 ```
 
-The second line removes a file with the full path of your copy, which every bot could read.
+If your copy is elsewhere, change the path in the command. In `packages`, open the folder whose
+name starts with `ergodiac_sdk-` and ends with `.dist-info`. Delete its `direct_url.json`, which
+contains the full path of your copy. Every bot could read it.
 
 - **Do not leave out `--compile-bytecode`.** Bots cannot store the compiled files themselves, so each of them
   would compile everything again at every start. NumPy then took 0.22 s to import instead of 0.07 s.
