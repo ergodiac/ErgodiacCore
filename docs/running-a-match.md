@@ -202,7 +202,9 @@ state in every step. It works for every game, and for a match that is still runn
 
 ## Was the replay changed?
 
-`play_again` plays the match again from the replay, without the bots, and compares every step.
+`play_again` uses the recorded seed and replies to check that the game gives the same steps and any
+recorded outcome. It cannot tell whether player names were swapped in the header or the match was
+made void afterwards. The organiser must compare the header and result with the match they set up.
 
 ```python
 from pathlib import Path
@@ -219,9 +221,8 @@ difference = play_again(replay, connect(TakeStones, {"stones": 21}))
 print(difference or "Every step is the same.")
 ```
 
-This checks the game and not the bots, so it does not look at the packages. To compare those, install the
-same versions again, and compare the hash of `read_packages`, from `ergodiac.engine.supervisor`, with the one
-in the replay.
+To check a bot package, install the same version again and use `read_packages` from
+`ergodiac.engine.supervisor` to compare its hash with the one in the replay.
 
 The replay holds the seed and everything hidden. Do not publish it while the seed or a player's hidden
 cards still matter.
