@@ -79,7 +79,7 @@ def _value(value: JsonValue) -> str:
     if "$redacted" in value:
         return "<hidden>"
     marker = value.get("$hidden")
-    if isinstance(marker, dict):  # The reader has checked that it is well formed.
+    if isinstance(marker, dict) and {"visible_to", "value"} <= marker.keys():
         listed = marker["visible_to"]
         seats = (
             [seat for seat in listed if isinstance(seat, int)] if isinstance(listed, list) else []
