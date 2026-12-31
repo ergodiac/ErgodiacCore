@@ -20,6 +20,10 @@ use crate::record::Record;
 mod tests;
 
 const DEADLINE: Duration = Duration::from_secs(3);
+const RESET_DEADLINE: Duration = Duration::from_secs(10);
+const EXIT_DEADLINE: Duration = Duration::from_millis(500);
+// Allow for the launcher to exit, both systemctl commands and a little scheduling time.
+pub(super) const FINISH_DEADLINE: Duration = Duration::from_secs(14);
 const RETRY: Duration = Duration::from_millis(10);
 
 #[derive(Debug)]
@@ -83,8 +87,8 @@ impl Fenced {
                 };
                 let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     program.end();
+                    let _ = await_exit(&program, after(EXIT_DEADLINE));
                     let limit = broken_limit(&mut plan, &unit);
-                    let _ = await_exit(&program, after(Duration::from_millis(500)));
                     let forced = program.forced();
                     let ran = forced || program.bot_ran();
                     let code = program.collect();
@@ -95,11 +99,18 @@ impl Fenced {
                         code,
                     }
                 }));
-                if let Ok(answer) = answer {
+                // A failed query still leaves a scope to clear. Publish its error before
+                // trying systemd again so the second command cannot delay that fact.
+                let reset_after_error = answer.is_ok_and(|answer| {
+                    let reset = answer.limit.is_err();
                     let _ = report.send(answer);
-                }
+                    reset
+                });
                 drop(report);
                 wake(&wake_fd);
+                if reset_after_error {
+                    reset_failed(&mut plan, &unit);
+                }
             })
             .ok();
         if self.helper.is_none()
@@ -216,16 +227,28 @@ fn broken_limit(plan: &mut Plan, unit: &OsStr) -> Result<bool, String> {
         let answer = interpret(&text);
         // The reason can come before the end, and systemd can only be made to forget the end.
         oom |= answer.oom;
-        if answer.failed {
-            let _ = systemctl(plan, &["reset-failed".as_ref(), unit], after(DEADLINE));
-        }
         if answer.final_state {
-            break;
+            if answer.failed {
+                reset_failed(plan, unit);
+            }
+            return Ok(oom);
         }
         retry = true;
         thread::sleep(remaining(until).min(RETRY));
     }
+    // The scope can become failed after the last answer. Try to clear it even though
+    // we have already stopped asking about its state.
+    reset_failed(plan, unit);
     Ok(oom)
+}
+
+fn reset_failed(plan: &mut Plan, unit: &OsStr) {
+    // An inactive or already removed scope needs no further cleanup.
+    let _ = systemctl(
+        plan,
+        &["reset-failed".as_ref(), unit],
+        after(RESET_DEADLINE),
+    );
 }
 
 fn systemctl(plan: &mut Plan, args: &[&OsStr], until: i64) -> io::Result<String> {
@@ -233,11 +256,16 @@ fn systemctl(plan: &mut Plan, args: &[&OsStr], until: i64) -> io::Result<String>
         .into_iter()
         .chain(args.iter().map(|word| (*word).to_owned()))
         .collect();
+    let timeout = || {
+        let message = if args.first() == Some(&OsStr::new("reset-failed")) {
+            "systemctl reset-failed took more than 10 seconds"
+        } else {
+            "systemctl took more than 3 seconds"
+        };
+        io::Error::new(io::ErrorKind::TimedOut, message)
+    };
     if remaining(until).is_zero() {
-        return Err(io::Error::new(
-            io::ErrorKind::TimedOut,
-            "systemctl took more than 3 seconds",
-        ));
+        return Err(timeout());
     }
     let (mut program, pipes) = Program::start_systemctl(plan)?;
     drop(pipes.input);
@@ -249,10 +277,7 @@ fn systemctl(plan: &mut Plan, args: &[&OsStr], until: i64) -> io::Result<String>
     loop {
         let left = remaining(until);
         if left.is_zero() {
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "systemctl took more than 3 seconds",
-            ));
+            return Err(timeout());
         }
         let ended = program.has_ended();
         let mut progress = false;
