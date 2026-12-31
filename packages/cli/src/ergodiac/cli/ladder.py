@@ -40,7 +40,8 @@ _OPEN = (
 )
 _BARE = (
     "Note: the ladder has no folder packages, so the bots have only what comes with Python, "
-    "and not ergodiac.sdk. docs/running-a-ladder.md says how to make the folder."
+    "and not ergodiac.sdk. See how to make the folder at "
+    "https://github.com/ergodiac/ErgodiacCore/blob/main/docs/running-a-ladder.md"
 )
 _FENCE_SECONDS = 30 * 60
 
