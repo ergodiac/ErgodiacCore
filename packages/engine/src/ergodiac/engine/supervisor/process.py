@@ -283,9 +283,10 @@ class _ProcessBot:
                 for data in self._outgoing():
                     left = memoryview(data)
                     while left:
-                        left = left[pipe.write(left) :]
-                    with self._changes.condition:
-                        self._unread -= len(data)
+                        written = pipe.write(left[:_CHUNK])
+                        with self._changes.condition:
+                            self._unread -= written
+                        left = left[written:]
         except OSError:
             pass  # The bot has ended, which the reader notices.
         except _KeepError as error:
