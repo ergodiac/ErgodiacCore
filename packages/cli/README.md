@@ -1,6 +1,6 @@
 # ergodiac
 
-The `ergodiac` command. This package is published as `ergodiac` and installs the other packages.
+This package provides the `ergodiac` command and installs the other Python packages.
 
 ```sh
 ergodiac games                              # the installed games, and the rules of each

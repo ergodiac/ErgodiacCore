@@ -3,7 +3,7 @@
 Optional Rust versions of a few Ergodiac components, such as the bot supervisor. Everything here
 also exists in Python, and Ergodiac works without this package. Linux wheels only for now.
 
-**Status:** includes the Rust bot supervisor. Pre-alpha, and not on PyPI.
+**Status:** pre-alpha. Includes the Rust bot supervisor.
 
 For contributors: **does not belong here:** anything without a Python version in another package.
 
