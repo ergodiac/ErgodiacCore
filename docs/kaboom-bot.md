@@ -28,9 +28,9 @@ ergodiac match kaboom kaboombot kaboom_bot kaboom_bot kaboom_bot --matches 100 -
 ```
 
 As all four bots play the same way, yours wins about a quarter of the matches. Now you can see whether a change
-helps. Keep `--seed 1` to deal the same cards at the start of each match. One match says little, so
-play a hundred or more. A hundred take a few minutes and use about 0.2 GB in `matches`. You can
-delete that folder when you no longer need the replays and logs.
+helps. Keep `--seed 1`, so that every run deals the same hundred games and you compare like with like.
+One match says little, so play a hundred or more. A hundred take a few minutes and use about 0.2 GB
+in `matches`. You can delete that folder when you no longer need the replays and logs.
 
 ## 2. What you are asked
 

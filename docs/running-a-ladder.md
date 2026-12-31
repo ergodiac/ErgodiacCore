@@ -88,7 +88,7 @@ bank_ms = 0           # extra time for the whole match
 [rules]               # the settings of the ladder
 provisional = 80
 
-[authors]             # two bots of one author never meet
+[authors]             # two bots of one author never meet. Name only bots that have a folder
 ada = "Ada"
 ada_two = "Ada"
 ```
