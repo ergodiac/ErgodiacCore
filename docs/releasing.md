@@ -10,22 +10,23 @@ new version.
 ## How it works
 
 The workflow [release.yml](../.github/workflows/release.yml) runs only when you start it, on `main`.
-It builds and tests the files in a job without permissions. Then it stops, and uploads each package
-only after you approve it:
+The `native` and `build` jobs build and test the files without permissions. Then the workflow waits
+for your approval before it uploads each package:
 
 | Stage | Packages | Why then |
 |---|---|---|
-| 1 | `ergodiac-core`, `ergodiac-sdk` | They need no other Ergodiac package |
+| 1 | `ergodiac-core`, `ergodiac-sdk`, `ergodiac-native` | They need no other Ergodiac package |
 | 2 | `ergodiac-engine`, `ergodiac-games-kaboom`, `ergodiac-viewers` | They need `ergodiac-core` |
-| 3 | `ergodiac` | It needs all the others |
+| 3 | `ergodiac` | It needs the five Python packages in stages 1 and 2 |
 
 A stage starts only when the one before it has finished, so everything on PyPI can be installed at
 any moment. No password is stored: GitHub proves to PyPI which workflow is asking (*trusted
 publishing*), and PyPI answers with a key that lasts 15 minutes.
 
-`ergodiac-native` is optional and contains the Rust supervisor. It remains unpublished while the
-maintainer decides whether and when to publish it. Publishing it will require a separate GitHub
-environment and a trusted publisher on PyPI.
+`ergodiac-native` is optional and contains the Rust supervisor. It ships alongside the other
+packages starting at 0.0.1, as two Linux wheels tagged `manylinux_2_28` for x86_64 and aarch64.
+With only wheels on PyPI, `pip` reports no matching distribution on Windows and macOS. A source
+archive would make it try to compile code that only runs on Linux.
 
 ## Once, before the first release
 
@@ -41,7 +42,7 @@ environment and a trusted publisher on PyPI.
 
 Do not make an API token. This set-up does not use one.
 
-### 2. Six environments on GitHub
+### 2. Seven environments on GitHub
 
 Do this **before** step 3. If the workflow runs and an environment is missing, GitHub creates it
 without any protection.
@@ -50,6 +51,7 @@ In the repository, open Settings, then Environments, then "New environment". Mak
 
 - `pypi-ergodiac-core`
 - `pypi-ergodiac-sdk`
+- `pypi-ergodiac-native`
 - `pypi-ergodiac-engine`
 - `pypi-ergodiac-games-kaboom`
 - `pypi-ergodiac-viewers`
@@ -85,8 +87,8 @@ uploaded. So for the first release:
 
 | When | Add publishers for |
 |---|---|
-| Before you start | `ergodiac-core`, `ergodiac-sdk`, `ergodiac-engine` |
-| After stage 1 | `ergodiac-games-kaboom`, `ergodiac-viewers` |
+| Before you start | `ergodiac-core`, `ergodiac-sdk`, `ergodiac-native` |
+| After stage 1 | `ergodiac-engine`, `ergodiac-games-kaboom`, `ergodiac-viewers` |
 | After stage 2 | `ergodiac` |
 
 A pending publisher does not reserve the name. Until the upload, someone else can take it.
@@ -111,8 +113,8 @@ A pending publisher does not reserve the name. Until the upload, someone else ca
    `README.md`, `SECURITY.md`, `CHANGELOG.md` and at the top of this page. Check that each
    `packages/*/README.md` still describes its package, because it becomes the page on PyPI.
 4. Decide whether every package does something useful. PyPI may remove empty projects that only hold
-   a name. `ergodiac` needs all five others, so either none of them is empty, or the empty one is
-   first taken out of its dependencies and out of the workflow.
+   a name. If a package is empty, take it out of the workflow and out of any dependencies on it
+   before release.
 5. Run `sh scripts/check.sh`, merge the pull request, and wait until the `ci` check is green on
    `main`.
 
@@ -139,7 +141,7 @@ missing one that it needs.
    trial/bin/ergodiac --version             # on Windows: trial\Scripts\ergodiac
    ```
 
-2. Read the six pages on PyPI, such as <https://pypi.org/project/ergodiac/>.
+2. Read the seven pages on PyPI, such as <https://pypi.org/project/ergodiac/>.
 3. On GitHub, make a release with the new tag `v0.0.1` on the commit that the workflow built, and
    copy the text of the changelog into it.
 
@@ -156,7 +158,7 @@ missing one that it needs.
 
 **To yank** a release: open `https://pypi.org/manage/project/NAME/releases/`, then Options, then
 Yank, and give the reason. `pip` then skips that version, unless someone asks for exactly that one.
-Do it for all six packages, and start with `ergodiac`. A yank can be taken back.
+Do it for all seven packages, and start with `ergodiac`. A yank can be taken back.
 
 **Do not delete** a release. It breaks the installation of everyone who asks for that version, and
 the number stays used.
@@ -164,7 +166,7 @@ the number stays used.
 ## What a version number promises
 
 - All packages have the same version and are released together, even if only one of them changed.
-  Each needs exactly its own version of the others, so an update never leaves a mixture.
+  Dependencies between packages require the same version.
 - **0.0.x promises nothing.** Any release may change names, formats and behaviour. The changelog says
   what changed.
 - **0.x.y, from 0.1.0:** a change that can break a bot, a game or an organiser's program raises `x`.
@@ -180,9 +182,10 @@ the number stays used.
 This page was written on 2026-12-26 from the documentation of PyPI, PyPA and GitHub, before the
 first release. Correct it after the first one. These points were not tried:
 
-- The workflow has never run on GitHub. The commands of its `build` job were run by hand on Linux.
-- That a job without any permissions can check out this public repository. If it cannot, `build`
-  fails and nothing is published. Then give that job `contents: read`.
+- The workflow has never run on GitHub. The build commands were run by hand on x86_64 Linux. The
+  archive checks used a copy of the x86_64 wheel under the aarch64 filename. The aarch64 build and
+  the artifact transfer between jobs still need a run on GitHub.
+- Whether the build jobs can check out this public repository with empty permissions.
 - The names of buttons and fields on PyPI and GitHub may differ a little.
 - The limit of three pending publishers, and the need for different environments, are not in PyPI's
   documentation. They were read in the

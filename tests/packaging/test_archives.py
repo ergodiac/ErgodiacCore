@@ -1,7 +1,8 @@
 """What a user gets from PyPI: the wheels and source archives, and the page of each package.
 
-The release workflow sets ERGODIAC_DIST, to check the files that it will upload. Otherwise the
-packages are built here. `ergodiac-native` needs a Rust toolchain, so only its sources are checked.
+The release workflow sets ERGODIAC_DIST to check the files that it will upload, including both
+native wheels. Otherwise the Python packages are built here and the native sources are checked
+without a Rust toolchain.
 """
 
 import os
@@ -24,11 +25,14 @@ PROJECTS = {
     for project in [tomllib.loads(path.read_text(encoding="utf-8"))["project"]]
 }
 BUILT = sorted(set(PROJECTS) - {"ergodiac-native"})
+WHEELS = [(name, "*") for name in BUILT]
+if os.environ.get("ERGODIAC_DIST"):
+    WHEELS.extend(("ergodiac-native", f"*-manylinux_2_28_{arch}") for arch in ("x86_64", "aarch64"))
 
 
 @pytest.fixture(scope="module")
 def dist(tmp_path_factory):
-    """A folder with one wheel and one source archive for each package."""
+    """A folder with the release files or locally built Python packages."""
     if folder := os.environ.get("ERGODIAC_DIST"):
         return Path(folder).resolve()
     folder = tmp_path_factory.mktemp("dist")
@@ -36,9 +40,11 @@ def dist(tmp_path_factory):
     return folder
 
 
-def wheel(dist: Path, name: str) -> dict[str, bytes]:
-    [path] = dist.glob(f"{name.replace('-', '_')}-*.whl")
-    with zipfile.ZipFile(path) as archive:
+def wheel(dist: Path, name: str, suffix: str) -> dict[str, bytes]:
+    pattern = f"{name.replace('-', '_')}-{suffix}.whl"
+    paths = sorted(dist.glob(pattern))
+    assert len(paths) == 1, f"expected one {pattern}, found {paths}"
+    with zipfile.ZipFile(paths[0]) as archive:
         return {member: archive.read(member) for member in archive.namelist()}
 
 
@@ -57,8 +63,11 @@ def metadata(files: dict[str, bytes]) -> Message:
 
 def test_there_is_nothing_else_to_upload(dist):
     names = [path.name for path in dist.iterdir() if path.name != ".gitignore"]
-    prefixes = [name.replace("-", "_") for name in BUILT]
-    assert sorted(name.partition("-")[0] for name in names) == sorted(prefixes * 2)
+    assert not list(dist.glob("ergodiac_native-*.tar.gz"))
+    expected = [name for name, _ in WHEELS] + BUILT
+    assert sorted(name.partition("-")[0] for name in names) == sorted(
+        name.replace("-", "_") for name in expected
+    )
 
 
 @pytest.mark.parametrize("name", PROJECTS)
@@ -70,26 +79,35 @@ def test_the_licence_in_each_package_is_the_one_of_the_repository(name):
         assert (folder / file).read_bytes() == (ROOT / file).read_bytes(), file
 
 
-@pytest.mark.parametrize("name", BUILT)
-def test_every_archive_contains_the_licence_and_the_notice(dist, name):
-    installed, unpacked = wheel(dist, name), source(dist, name)
+@pytest.mark.parametrize(("name", "suffix"), WHEELS)
+def test_every_wheel_contains_the_licence_and_the_notice(dist, name, suffix):
+    installed = wheel(dist, name, suffix)
     [info] = {member.partition("/")[0] for member in installed if ".dist-info/" in member}
     for file in LEGAL:
-        expected = (ROOT / file).read_bytes()
-        assert installed[f"{info}/licenses/{file}"] == expected
-        assert unpacked[file] == expected
+        assert installed[f"{info}/licenses/{file}"] == (ROOT / file).read_bytes()
 
 
 @pytest.mark.parametrize("name", BUILT)
-def test_the_page_on_pypi_is_complete(dist, name):
-    page = metadata(wheel(dist, name))
+def test_every_source_archive_contains_the_licence_and_the_notice(dist, name):
+    unpacked = source(dist, name)
+    for file in LEGAL:
+        assert unpacked[file] == (ROOT / file).read_bytes()
+
+
+@pytest.mark.parametrize(("name", "suffix"), WHEELS)
+def test_the_page_on_pypi_is_complete(dist, name, suffix):
+    page = metadata(wheel(dist, name, suffix))
     assert page["Name"] == name
     assert page["Version"] == PROJECTS[name][1]["version"]
     assert page["Summary"]
     assert page["License-Expression"] == "Apache-2.0"
     assert page.get_all("License-File") == list(LEGAL)
     assert page["Requires-Python"] == PROJECTS[name][1]["requires-python"]
-    assert page["Description-Content-Type"] == "text/markdown"
+    content_type = "text/markdown"
+    if name == "ergodiac-native":
+        # Maturin includes the character encoding and Markdown variant.
+        content_type += "; charset=UTF-8; variant=GFM"
+    assert page["Description-Content-Type"] == content_type
     assert f"# {name}\n" in page.get_payload()
     links = [str(line).partition(", ")[0] for line in page.get_all("Project-URL", [])]
     assert links == ["Changelog", "Issues", "Repository"]

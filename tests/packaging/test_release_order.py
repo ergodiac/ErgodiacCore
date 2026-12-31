@@ -21,9 +21,17 @@ NEEDS = {
 }
 
 
-def test_every_package_but_the_rust_one_is_published_once():
+def test_every_package_is_published_once():
     published = [package for stage in STAGES.values() for package in stage]
-    assert sorted(published) == sorted(set(NEEDS) - {"ergodiac-native"})
+    assert sorted(published) == sorted(NEEDS)
+
+
+def test_build_waits_for_native_wheels_from_both_runners():
+    assert "\n    needs: native\n" in f"\n{JOBS['build']}"
+    assert "\n        os: [ubuntu-latest, ubuntu-24.04-arm]\n" in JOBS["native"]
+    assert "\n    runs-on: ${{ matrix.os }}\n" in JOBS["native"]
+    assert "\n    permissions: {}\n" in JOBS["native"]
+    assert "id-token" not in JOBS["native"]
 
 
 def test_each_stage_waits_for_the_one_before():
