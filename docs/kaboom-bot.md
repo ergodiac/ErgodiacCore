@@ -7,8 +7,8 @@ version, the settings, and an example of what your bot is asked.
 
 ## 1. Start from a bot that plays
 
-A bot that moves at random is a bad start here: it names so many wrong cards that its hand is full after a turn
-or two. Start from the example [`kaboom_bot`](../examples/kaboom_bot/bot.py), which knows every part of the
+A bot that moves at random is a bad start here: it names so many wrong cards that its hand is full, or no cards
+are left, after a turn or two. Start from the example [`kaboom_bot`](../examples/kaboom_bot/bot.py), which knows every part of the
 game. From the folder `bots`, download it and make a copy to work on:
 
 ```sh
@@ -64,7 +64,8 @@ such as `"Ks"` for the king of spades:
 ```python
 seen = request.observation
 me = seen["me"]
-target = seen["pile"][-1]  # The card that a pair must match.
+pile = seen["pile"]  # Empty until the first card is placed.
+target = pile[-1] if pile else None  # The card that a pair must match.
 mine = seen["players"][me]["held"]  # The positions of my cards.
 known = {(card["seat"], card["pos"]): card["card"] for card in seen["known"]}
 ```
