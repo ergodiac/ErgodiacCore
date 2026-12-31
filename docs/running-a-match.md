@@ -205,6 +205,7 @@ state in every step. It works for every game, and for a match that is still runn
 `play_again` uses the recorded seed and replies to check that the game gives the same steps and any
 recorded outcome. It cannot tell whether player names were swapped in the header or the match was
 made void afterwards. The organiser must compare the header and result with the match they set up.
+It also cannot always tell whether an answer really came too late, if the game went on in the same way.
 
 ```python
 from pathlib import Path
