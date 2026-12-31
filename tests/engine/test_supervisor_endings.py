@@ -1,12 +1,15 @@
 """Ending a bot while the runner has changed its process settings."""
 
 import os
+import shlex
+import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
-from test_fence import Running, fenced
-from test_supervisor import HERE
+from test_fence import Running, fenced, units
+from test_supervisor import HERE, odd
 
 from ergodiac.engine.supervisor import BotProgram, Fence
 
@@ -107,3 +110,43 @@ finally:
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+@fenced
+def test_a_slow_reset_clears_the_failed_scope(monkeypatch, tmp_path):
+    systemctl = shutil.which("systemctl")
+    assert systemctl is not None
+    wrapper = tmp_path / "systemctl"
+    wrapper.write_text(
+        "#!/bin/sh\n"
+        'if [ "$2" = reset-failed ]; then /bin/sleep 3.2; fi\n'
+        f'exec {shlex.quote(systemctl)} "$@"\n'
+    )
+    wrapper.chmod(0o700)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
+
+    fence = Fence()
+    plan = fence.plan
+    scopes = []
+
+    def remember_scope(program, limits, seat):
+        planned = plan(program, limits, seat)
+        assert planned.group is not None
+        scopes.append(Path(planned.group).name)
+        return planned
+
+    monkeypatch.setattr(fence, "plan", remember_scope)
+    try:
+        with Running(fence, odd("hungry")) as (supervisor, bot):
+            assert _next_fact(supervisor, bot).line == b"ready"
+            bot.send(b"eat\n", asks=True)
+            assert _next_fact(supervisor, bot).kind == "limit_exceeded"
+        assert not units()
+    finally:
+        for scope in scopes:
+            subprocess.run(
+                [systemctl, "--user", "reset-failed", scope],
+                timeout=5,
+                capture_output=True,
+                check=False,
+            )

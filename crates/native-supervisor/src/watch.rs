@@ -336,9 +336,7 @@ impl Stopping {
             forced
         };
         self.shared.wake();
-        // The fence can spend three seconds each on the reason and on forgetting a failed
-        // scope, then half a second waiting for the launcher to end.
-        let until = after(Duration::from_secs(7));
+        let until = after(systemd::FINISH_DEADLINE);
         if let Some(writer) = self.writer {
             join_until(writer, after(Duration::from_secs(5)), &mut check);
             let mut state = self.shared.lock();
