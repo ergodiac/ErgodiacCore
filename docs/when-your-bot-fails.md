@@ -17,7 +17,7 @@ the default move, `request.default`, and the third failure loses the match.
 | `illegal move: count is outside 1 to 3` | Look at `request.legal`. What is allowed can change during a match |
 | `illegal move: take needs the field count` | The name of a field is missing or misspelt in your answer |
 | `illegal move: kind is not one of: take` | The game has no such move, or it is not allowed now |
-| `no answer within 1000 ms` | Your bot was too slow. See below |
+| `no answer within 1000 ms` | Your bot was too slow or stuck. In a short game this may be the only message. See below |
 | `It forfeited, because it missed 10 requests in a row` | Your bot never came back from one move. Look for an endless loop |
 | `EOFError: EOF when reading a line` | `input()` does not work in a match. See [the debugger](#stop-and-look) |
 | `EOFError: breakpoint() needs a keyboard` | A `breakpoint()` is still in the code. It does not work in a match either |
@@ -34,8 +34,8 @@ the default move, `request.default`, and the third failure loses the match.
 If the terminal does not know the command `ergodiac`, switch the environment on again, with the
 [`activate` step](your-first-bot.md#1-install).
 
-If you start `python mybot/bot.py` yourself, or with the Run button of your editor, it only explains how to play a
-match. A bot needs somebody who sends it the state of the game.
+Running `python mybot/bot.py` or using your editor's Run button does not start a match. Use
+`ergodiac match` to send the bot a game to play.
 
 ## Your bot is too slow
 
@@ -54,6 +54,8 @@ class MyBot(Bot):
 if __name__ == "__main__":
     run(MyBot)
 ```
+
+An excerpt from the output:
 
 ```text
 player 0 (mybot), step 0: no answer within 1000 ms. The default move was played (failure 1 of 3).

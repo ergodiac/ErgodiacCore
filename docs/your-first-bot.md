@@ -103,6 +103,8 @@ be luck, so play 20:
 ergodiac match take_stones mybot --matches 20 --seed 1
 ```
 
+An excerpt from the output:
+
 ```text
 take_stones: 20 matches, 2.6 s
   mybot   won 20  drew  0  lost  0  average score 1
@@ -116,12 +118,15 @@ start.
 
 ## 4. Look inside
 
-What you `print()` goes to the log of the bot. `--show-log` shows it, and `replay` shows every step of a match:
+What you `print()` goes to the bot's log. `--show-log` shows it. Use the folder that the match
+named for the replay command. This example uses `matches/0003`.
 
 ```sh
 ergodiac match take_stones mybot --seed 1 --show-log
 ergodiac replay matches/0003
 ```
+
+Excerpts from the two commands:
 
 ```text
 The log of player 0 (mybot):
@@ -135,7 +140,7 @@ step 2
   state: stones=11, turn=0
 ```
 
-`matches/0003` is the folder that the match named. Of several matches, each has its own folder, such as
+Of several matches, each has its own folder, such as
 `matches/0002/0001`.
 
 ## 5. When something goes wrong

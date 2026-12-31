@@ -8,6 +8,8 @@ myladder/
   bots/
     ada/bot.py       one folder for each bot
     grace/bot.py
+    alan/bot.py
+    lee/bot.py
   packages/          what the bots may import (only if you need it)
 ```
 
@@ -18,7 +20,7 @@ game = "kaboom"
 players = 4
 ```
 
-Then start it:
+You need at least as many bots of different authors as `players`. Then start it:
 
 ```sh
 ergodiac ladder myladder
@@ -34,9 +36,10 @@ terminal. `--show --json` is for programs.
 
 ```text
 place  bot    points  range        games
-    1  ada     2.062  1.70 - 2.43      8  could be 1 to 2, provisional
-    2  grace   2.000  1.51 - 2.49      8  could be 1 to 2, provisional
-    3  alan    1.375  1.20 - 1.55      8  could be 3 to 4, provisional
+    1  grace   2.125  0.00 - 3.00      4  could be 1 to 4, provisional
+    2  alan    1.875  0.00 - 3.00      4  could be 1 to 4, provisional
+    3  ada     1.500  0.00 - 3.00      4  could be 1 to 4, provisional
+    4  lee     0.500  0.00 - 3.00      4  could be 1 to 4, provisional
 ```
 
 - **Points** are the average for a game. At a table of four, the best player gets 3, and the others 2, 1
@@ -71,7 +74,7 @@ All of these may be left out, except for the first two.
 ```toml
 game = "kaboom"       # as for `ergodiac match`, so also "mygame.py:MyGame"
 players = 4           # at each table
-ranked = true         # play only behind the fence
+ranked = true         # needs the fence and one processor core per player
 seconds = 900         # a game that takes longer is stopped, and counts for nobody
 
 [config]              # the settings of the game: see `ergodiac games kaboom`
@@ -89,6 +92,9 @@ provisional = 80
 ada = "Ada"
 ada_two = "Ada"
 ```
+
+For a game named `dice.py:Dice`, the ladder looks for `dice.py` in the folder you run the command from.
+If you see `Missing: own_core`, use `ranked = false` for bots you trust.
 
 The game and the number of players cannot change later. For others, start a ladder in a new folder.
 **Change the settings of the game or the time limits only if you must**: the old results stay, although
@@ -119,11 +125,10 @@ Every game has a folder in `games`, named after its table, its number and its ma
 | `bot0.jsonl.gz` | what the bot in the first seat was sent |
 | `bot0.log` | what this bot wrote to standard error |
 
-The files are compressed. A game of Kaboom takes about 0.1 MB. To look at one, unpack it first:
+The files are compressed. A game of Kaboom takes about 0.1 MB. Open a replay from its game folder:
 
 ```sh
-gunzip --keep replay.jsonl.gz
-ergodiac replay replay.jsonl
+ergodiac replay replay.jsonl.gz
 ```
 
 Give an author only the files of their own bot. You may delete old folders: `ladder.sqlite` has the

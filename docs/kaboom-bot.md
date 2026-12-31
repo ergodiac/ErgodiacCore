@@ -24,13 +24,13 @@ curl -fL -o kaboom_bot/bot.py https://raw.githubusercontent.com/ergodiac/Ergodia
 Then let it play against the original. A game is best with four players, so name three opponents:
 
 ```sh
-ergodiac match kaboom kaboombot kaboom_bot kaboom_bot kaboom_bot --matches 100
+ergodiac match kaboom kaboombot kaboom_bot kaboom_bot kaboom_bot --matches 100 --seed 1
 ```
 
 As all four bots play the same way, yours wins about a quarter of the matches. Now you can see whether a change
-helps. One match says little, because the cards decide a lot, so always play a hundred or more. A hundred take a
-few minutes and use about 0.2 GB in `matches`. You can delete that folder when you no longer need the replays
-and logs.
+helps. Keep `--seed 1` to deal the same cards at the start of each match. One match says little, so
+play a hundred or more. A hundred take a few minutes and use about 0.2 GB in `matches`. You can
+delete that folder when you no longer need the replays and logs.
 
 ## 2. What you are asked
 
@@ -49,8 +49,9 @@ and logs.
 | `call` | Do you call Kaboom? | At the end of your turn |
 
 Most requests are `pair` and `shuffle`, and they come when others have their turn. If your bot is slow, it
-misses these first. A missed turn costs a card, and so does every third missed round of `pair`. What it misses while
-it is still busy with an earlier request costs only the move, but after 12 missed requests in a row you are out.
+misses these first. A missed turn costs a card. Every third missed round of `pair` also costs a card.
+A request missed while the bot is still busy costs no card. After 12 faults in a row, including
+those while busy, the player is out.
 
 On a `pair` request, your bot can return `{"kind": "pair", "queue": [{"seat": 1, "pos": 2}]}`.
 The queue is the list of card positions you want to try, in order. This move tries just one card, at
@@ -84,8 +85,9 @@ The example is honest and careful, and easy to beat. For instance:
 
 - **Guess.** It pairs only cards that it knows. A wrong guess costs a card, but at the end of a match a right
   one can win it. When is the chance good enough?
-- **Be quicker.** If two players name the same card, the one who has it earlier in the queue gets it, and then the one
-  who does *not* know it. So put the cards first that others want as well.
+- **Be quicker.** If two players name the same card, the earlier place in the queue wins.
+  If tied, a guess beats a known card. If both know it, the last to learn it wins.
+  Any remaining tie goes in priority order. Put the cards first that others want as well.
 - **Call at the right moment.** Change `CALL_AT` and see what happens. Should it depend on how many cards the
   others have?
 - **Watch the others.** Somebody who swapped a card into position 2 keeps it for a reason. A jack can fetch it.
