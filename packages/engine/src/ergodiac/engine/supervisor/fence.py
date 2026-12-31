@@ -69,6 +69,7 @@ _OPEN_FILES = 1024
 
 # How long systemd may take to say why a scope ended. It was up to 0.8 s when a limit was broken.
 _PATIENCE = 3.0
+_SCOPE_APPEARANCE = 0.15
 
 # The first version of systemd that can be told to leave a command as it is.
 _CAN_KEEP_WORDS = 254
@@ -87,7 +88,7 @@ def _runner_environment() -> dict[str, str]:
     }
 
 
-def _systemctl(*arguments: str) -> str:
+def _systemctl(*arguments: str, timeout: float = 10) -> str:
     try:
         done = subprocess.run(  # noqa: S603  # reason: a fixed command, with names made here
             ["systemctl", "--user", *arguments],  # noqa: S607  # reason: its place differs
@@ -95,7 +96,7 @@ def _systemctl(*arguments: str) -> str:
             stdin=subprocess.DEVNULL,
             capture_output=True,
             check=False,
-            timeout=10,
+            timeout=timeout,
         )
     except (OSError, subprocess.TimeoutExpired) as error:
         message = f"the user's systemd does not answer: {error}"
@@ -163,6 +164,35 @@ def _kill_group(group: Path) -> None:
             _LOG.warning("Could not end %s: %s", group.name, error)
 
 
+def _scope_facts(group: Path, *, wait_for_scope: bool) -> dict[str, str]:
+    words = ("show", group.name, "-p", "ActiveState", "-p", "Result", "-p", "LoadState")
+    facts = dict(line.split("=", 1) for line in _systemctl(*words).splitlines() if "=" in line)
+    if not wait_for_scope or facts.get("LoadState") != "not-found":
+        return facts
+    # A killed launcher can have a request still waiting to be handled by systemd.
+    until = time.monotonic() + _SCOPE_APPEARANCE
+    while (remaining := until - time.monotonic()) > 0:
+        time.sleep(min(0.01, remaining))
+        if (remaining := until - time.monotonic()) <= 0:
+            break
+        try:
+            answer = _systemctl(*words, timeout=remaining)
+        except FenceError:
+            break
+        facts = dict(line.split("=", 1) for line in answer.splitlines() if "=" in line)
+        if facts.get("LoadState") != "not-found":
+            break
+    return facts
+
+
+def _kill_unstarted_scope(group: Path) -> None:
+    missing = not group.exists()
+    _kill_group(group)
+    with suppress(FenceError):
+        if _scope_facts(group, wait_for_scope=missing).get("ActiveState") == "failed":
+            _ = _systemctl("reset-failed", group.name)
+
+
 @final
 class _Fenced:
     """A bot behind the fence."""
@@ -176,6 +206,7 @@ class _Fenced:
         self._group = group
         self._status = status
         self._forced = False
+        self._wait_for_scope = False
         self._failed = False
         self._freezer: int | None = None
         self._closed = False
@@ -227,6 +258,8 @@ class _Fenced:
     def end(self) -> None:
         with self._lock:
             if not self._closed and self.process.poll() is None:
+                if not self._forced:
+                    self._wait_for_scope = not self._group.exists()
                 self._forced = True
                 self._signal_launcher(signal.SIGKILL)
             _kill_group(self._group)
@@ -235,8 +268,8 @@ class _Fenced:
         until = time.monotonic() + _PATIENCE
         limit = None
         while time.monotonic() < until:
-            answer = _systemctl("show", self._group.name, "-p", "ActiveState", "-p", "Result")
-            facts = dict(line.split("=", 1) for line in answer.splitlines() if "=" in line)
+            facts = _scope_facts(self._group, wait_for_scope=self._wait_for_scope)
+            self._wait_for_scope = False
             self._failed = facts.get("ActiveState") == "failed"
             if facts.get("Result") == "oom-kill":
                 # The reason can come before the end. `close` can only make systemd forget the end.
@@ -298,7 +331,7 @@ def start_fenced(plan: Plan) -> Launched:
                 return _Fenced(process, group, status)
             except OSError:
                 # Kill the scope, if any, after spawn has collected the launcher.
-                _ = cleanup.callback(_kill_group, group)
+                _ = cleanup.callback(_kill_unstarted_scope, group)
                 raise
     except FileNotFoundError as error:
         message = f"the fence needs a program that is not installed: {error}"

@@ -22,6 +22,7 @@ mod tests;
 const DEADLINE: Duration = Duration::from_secs(3);
 const RESET_DEADLINE: Duration = Duration::from_secs(10);
 const EXIT_DEADLINE: Duration = Duration::from_millis(500);
+const SCOPE_APPEARANCE: Duration = Duration::from_millis(150);
 // Allow for the launcher to exit, both systemctl commands and a little scheduling time.
 pub(super) const FINISH_DEADLINE: Duration = Duration::from_secs(14);
 const RETRY: Duration = Duration::from_millis(10);
@@ -86,10 +87,15 @@ impl Fenced {
                     return;
                 };
                 let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let missing_scope = program.scope_is_missing();
                     program.end();
                     let _ = await_exit(&program, after(EXIT_DEADLINE));
-                    let limit = broken_limit(&mut plan, &unit);
                     let forced = program.forced();
+                    let limit = if forced && missing_scope {
+                        query_limit(&mut plan, &unit, true)
+                    } else {
+                        broken_limit(&mut plan, &unit)
+                    };
                     let ran = forced || program.bot_ran();
                     let code = program.collect();
                     Report {
@@ -206,9 +212,14 @@ fn interpret(text: &str) -> Answer {
 }
 
 fn broken_limit(plan: &mut Plan, unit: &OsStr) -> Result<bool, String> {
+    query_limit(plan, unit, false)
+}
+
+fn query_limit(plan: &mut Plan, unit: &OsStr, wait_for_scope: bool) -> Result<bool, String> {
     let until = after(DEADLINE);
     let mut oom = false;
     let mut retry = false;
+    let mut appearance = None;
     while !retry || now() < until {
         let args = [
             OsStr::new("show"),
@@ -217,9 +228,12 @@ fn broken_limit(plan: &mut Plan, unit: &OsStr) -> Result<bool, String> {
             "ActiveState".as_ref(),
             "-p".as_ref(),
             "Result".as_ref(),
+            "-p".as_ref(),
+            "LoadState".as_ref(),
         ];
-        let text = match systemctl(plan, &args, until) {
+        let text = match systemctl(plan, &args, appearance.unwrap_or(until)) {
             Ok(text) => text,
+            Err(_) if appearance.is_some() => return Ok(oom),
             // The first question has the full deadline. Later ones can be cut short.
             Err(error) if retry && error.kind() == io::ErrorKind::TimedOut => break,
             Err(error) => return Err(format!("the user's systemd does not answer: {error}")),
@@ -227,14 +241,23 @@ fn broken_limit(plan: &mut Plan, unit: &OsStr) -> Result<bool, String> {
         let answer = interpret(&text);
         // The reason can come before the end, and systemd can only be made to forget the end.
         oom |= answer.oom;
-        if answer.final_state {
+        let pending = wait_for_scope && text.lines().any(|line| line == "LoadState=not-found");
+        if pending {
+            // systemd can still create a failed scope from the killed launcher's request.
+            appearance.get_or_insert_with(|| after(SCOPE_APPEARANCE).min(until));
+        } else if answer.final_state {
             if answer.failed {
                 reset_failed(plan, unit);
             }
             return Ok(oom);
+        } else {
+            appearance = None;
         }
         retry = true;
-        thread::sleep(remaining(until).min(RETRY));
+        thread::sleep(remaining(appearance.unwrap_or(until)).min(RETRY));
+    }
+    if appearance.is_some() {
+        return Ok(oom);
     }
     // The scope can become failed after the last answer. Try to clear it even though
     // we have already stopped asking about its state.
