@@ -9,23 +9,28 @@ version, the settings, and an example of what your bot is asked.
 
 A bot that moves at random is a bad start here: it names so many wrong cards that its hand is full after a turn
 or two. Start from the example [`kaboom_bot`](../examples/kaboom_bot/bot.py), which knows every part of the
-game. If you followed the first guide, it is in the folder that you downloaded. Copy it, under a name of your
-own:
+game. From the folder `bots`, download it and make a copy to work on:
+
+```sh
+mkdir kaboom_bot
+curl -fL -o kaboom_bot/bot.py https://raw.githubusercontent.com/ergodiac/ErgodiacCore/main/examples/kaboom_bot/bot.py
+```
 
 | System | Command, in the folder `bots` |
 |---|---|
-| Windows | `xcopy ErgodiacCore-main\examples\kaboom_bot mybot\` |
-| macOS, Linux | `cp -r ErgodiacCore-main/examples/kaboom_bot mybot` |
+| Windows | `xcopy kaboom_bot kaboombot\` |
+| macOS, Linux | `cp -r kaboom_bot kaboombot` |
 
 Then let it play against the original. A game is best with four players, so name three opponents:
 
 ```sh
-ergodiac match kaboom mybot kaboom_bot kaboom_bot kaboom_bot --matches 100
+ergodiac match kaboom kaboombot kaboom_bot kaboom_bot kaboom_bot --matches 100
 ```
 
-(For `kaboom_bot`, write the whole path of the example.) As the two bots are still the same, yours wins about a
-quarter of the matches. Now you can see whether a change helps. One match says little, because the cards decide
-a lot, so always play a hundred or more.
+As all four bots play the same way, yours wins about a quarter of the matches. Now you can see whether a change
+helps. One match says little, because the cards decide a lot, so always play a hundred or more. A hundred take a
+few minutes and use about 0.2 GB in `matches`. You can delete that folder when you no longer need the replays
+and logs.
 
 ## 2. What you are asked
 
@@ -47,9 +52,14 @@ Most requests are `pair` and `shuffle`, and they come when others have their tur
 misses these first. A missed turn costs a card, and so does every third missed round of `pair`. What it misses while
 it is still busy with an earlier request costs only the move, but after 12 missed requests in a row you are out.
 
+On a `pair` request, your bot can return `{"kind": "pair", "queue": [{"seat": 1, "pos": 2}]}`.
+The queue is the list of card positions you want to try, in order. This move tries just one card, at
+position 2 in player 1's hand. Seats and positions start at 0.
+
 ## 3. What you see
 
-You do not have to remember anything. Each request has all that you ever saw:
+You do not have to remember anything. Each request has all that you ever saw. Cards come as text,
+such as `"Ks"` for the king of spades:
 
 ```python
 seen = request.observation
@@ -82,8 +92,10 @@ The example is honest and careful, and easy to beat. For instance:
 
 ## 5. When something goes wrong
 
-`ergodiac replay matches/0001 --player 0` shows a match step by step as player 0 saw it, and `--show-log` prints
-what your bot wrote. A name in `request.phase` that your bot does not know, or a move that is not allowed, is in
-the log with the reason. [When your bot fails](when-your-bot-fails.md) explains the messages.
+Play a single match by leaving out `--matches 100`. Then `ergodiac replay FOLDER --player 0` shows it step
+by step as player 0 saw it. Replace `FOLDER` with the folder that the match named. With `ergodiac match`,
+`--show-log` prints what your bot wrote. A name in `request.phase` that your bot does not know, or a move
+that is not allowed, is in the log with the reason.
+[When your bot fails](when-your-bot-fails.md) explains the messages.
 
 At an event, a match is several games, so that everybody is dealer once. Your bot starts afresh in each.

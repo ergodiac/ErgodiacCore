@@ -99,6 +99,8 @@ if __name__ == "__main__":
     run(MyBot)
 ```
 
+Use the folder that the match named. For example, if it named `matches/0001`, run:
+
 ```sh
 python -m ergodiac.sdk mybot/bot.py matches/0001/bot0.jsonl
 ```

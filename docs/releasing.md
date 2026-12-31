@@ -112,6 +112,12 @@ A pending publisher does not reserve the name. Until the upload, someone else ca
 3. **For the first release only**, correct the sentences that say that nothing is published: in
    `README.md`, `SECURITY.md`, `CHANGELOG.md` and at the top of this page. Check that each
    `packages/*/README.md` still describes its package, because it becomes the page on PyPI.
+   - In [Your first bot](your-first-bot.md), switch both installation commands to PyPI. Try
+     [A bot for Kaboom](kaboom-bot.md) with that installation. It downloads its own example.
+   - In [Running a match](running-a-match.md), give the PyPI commands for `ergodiac-native` and
+     for installing `ergodiac-sdk` into `packages`. Update the note about version 0.0.0.
+   - In [Writing a game](writing-a-game.md), install the checker with
+     `uv pip install "ergodiac-engine[check]"`.
 4. Decide whether every package does something useful. PyPI may remove empty projects that only hold
    a name. If a package is empty, take it out of the workflow and out of any dependencies on it
    before release.

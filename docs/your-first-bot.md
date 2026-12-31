@@ -160,6 +160,8 @@ if __name__ == "__main__":
 ergodiac match take_stones mybot --seed 1
 ```
 
+The output includes these lines:
+
 ```text
 player 0 (mybot), step 0: the bot's code failed: KeyError: 'stone'. The default move was played (failure 1 of 3).
 From its log:
