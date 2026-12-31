@@ -230,7 +230,13 @@ class Player:
                 self._check_machine(fact)
                 self.end()
                 status = self._failure(fact)
-                return Answer(status, code=status, reason=fact.detail, wall_ns=wall)
+                return Answer(
+                    status,
+                    code=status,
+                    reason=fact.detail,
+                    wall_ns=wall,
+                    busy=self._decide_busy(request),
+                )
             try:
                 message = self._read(fact)
             except BadMessage as error:
@@ -238,12 +244,24 @@ class Player:
                 continue
             if message.id is None:
                 self.end()
-                return Answer("crash", code="crash", reason="the bot sent error", wall_ns=wall)
+                return Answer(
+                    "crash",
+                    code="crash",
+                    reason="the bot sent error",
+                    wall_ns=wall,
+                    busy=self._decide_busy(request),
+                )
             if message.id == self.asked:
                 if (broken := self._bot.judge_unread(fact.at)) is not None:
                     self.end()
                     status = self._failure(broken)
-                    return Answer(status, code=status, reason=broken.detail, wall_ns=wall)
+                    return Answer(
+                        status,
+                        code=status,
+                        reason=broken.detail,
+                        wall_ns=wall,
+                        busy=self._decide_busy(request),
+                    )
                 return self._answer(request, message, wall)
             self._answered = max(self._answered, message.id)  # A late answer, which is dropped.
         return None
