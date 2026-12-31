@@ -8,9 +8,10 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Self, cast, final
+from typing import IO, Self, cast, final
 
 from pydantic import BaseModel, TypeAdapter
 
@@ -132,7 +133,8 @@ class Again:
         self.missing: str | None = None
         # Whether a new process should have found the game but could not load it.
         self.failed = False
-        self._processes: list[subprocess.Popen[bytes]] = []
+        self._processes: list[tuple[subprocess.Popen[bytes], IO[bytes]]] = []
+        self._resources = contextlib.ExitStack()
         if game.__module__ == "__main__" or "<locals>" in game.__qualname__:
             self.missing = (
                 "a new process cannot import the game. Define its class at the top of a module"
@@ -142,12 +144,14 @@ class Again:
         path = os.pathsep.join(str(Path(entry).absolute()) for entry in [*sys.path, ""])
         code = "from ergodiac.engine.check.process import main; main()"
         own = os.environ.get("PYTHONHASHSEED")
-        for hash_seed in _HASH_SEEDS:
-            self._processes.append(
-                subprocess.Popen(  # noqa: S603  # reason: it runs this module in the same Python, with no outside text
+        with contextlib.ExitStack() as startup:
+            for hash_seed in _HASH_SEEDS:
+                # An already finished worker's answer can be read without waiting on a pipe.
+                output = startup.enter_context(tempfile.TemporaryFile())
+                process = subprocess.Popen(  # noqa: S603  # reason: it runs this module in the same Python, with no outside text
                     [sys.executable, "-c", code],
                     stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE,
+                    stdout=output,
                     stderr=subprocess.DEVNULL,
                     # A game must not depend on the folder that it runs in.
                     cwd=tempfile.gettempdir(),
@@ -157,15 +161,18 @@ class Again:
                         "PYTHONHASHSEED": f"{hash_seed}0" if own == hash_seed else hash_seed,
                     },
                 )
-            )
+                _ = startup.callback(process.wait)
+                _ = startup.callback(process.kill)
+                if process.stdin is not None:
+                    _ = startup.callback(process.stdin.close)
+                self._processes.append((process, output))
+            self._resources = startup.pop_all()
 
     def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *error: object) -> None:
-        for process in self._processes:
-            process.kill()
-            _ = process.communicate()
+        self._resources.close()
 
     def send(self, config: JsonObject, described: bytes, played: Sequence[Table]) -> None:
         """Give each process the matches to play. They play at the same time as this process.
@@ -190,7 +197,7 @@ class Again:
             ),
         )
         data = task.model_dump_json().encode()
-        for process in self._processes:
+        for process, _ in self._processes:
             if process.stdin is not None:
                 # A process that has stopped already is noticed in `difference`.
                 with contextlib.suppress(OSError):
@@ -203,7 +210,7 @@ class Again:
         """Wait for the processes.
 
         Args:
-            seconds: How long each check may take, if the caller said so.
+            seconds: How long the caller gave the checker.
 
         Returns:
             The shortest match that went differently, or None. `missing` then says why, if a
@@ -215,11 +222,13 @@ class Again:
         if not self._played or self.missing is not None:
             return None
         most = max(_MOST_SECONDS, _FOR_EACH_SECOND * (seconds or 0))
+        until = time.monotonic() + most
         found: list[Steps] = []
-        for process in self._processes:
+        for process, output in self._processes:
             try:
-                out, _ = process.communicate(timeout=most)
-                answer = _ANSWER.validate_json(out)
+                _ = process.wait(timeout=max(0, until - time.monotonic()))
+                _ = output.seek(0)
+                answer = _ANSWER.validate_json(output.read())
             except (subprocess.TimeoutExpired, ValueError, OSError):
                 self.missing = "the new process stopped, or took too long"
                 continue
