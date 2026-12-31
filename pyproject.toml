@@ -29,7 +29,7 @@ build-constraint-dependencies = [
   "tomlkit==0.15.3",
   "trove-classifiers==2026.9.21.13",
 ]
-exclude-newer = "2027-01-01T00:00:00Z"
+exclude-newer = "2026-12-31T00:00:00Z"
 
 [tool.uv.workspace]
 members = ["packages/*"]
