@@ -7,10 +7,10 @@ from types import SimpleNamespace
 from typing import cast
 
 import pytest
-from test_supervisor import SOON, fact
+from test_supervisor import HERE, SOON, fact
 
-from ergodiac.engine.supervisor import PlainLauncher, process
-from ergodiac.engine.supervisor.launch import Launched
+from ergodiac.engine.supervisor import BotProgram, PlainLauncher, process
+from ergodiac.engine.supervisor.launch import Launched, _Plain
 from ergodiac.engine.supervisor.process import ProcessSupervisor, _Changes, _ProcessBot
 
 
@@ -100,3 +100,26 @@ def test_open_pipes_do_not_make_an_exited_bot_forced():
         os.close(log_write)
         for thread in bot._threads:
             thread.join(SOON / 1000)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="uses the plain Unix launcher")
+def test_stop_waits_for_slow_end_cleanup(monkeypatch):
+    cleaned = threading.Event()
+    release = threading.Event()
+
+    def find_reason(_):
+        assert release.wait(3)
+
+    monkeypatch.setattr(_Plain, "broken_limit", find_reason)
+    monkeypatch.setattr(_Plain, "close", lambda _: cleaned.set())
+    supervisor = ProcessSupervisor([BotProgram(("python", "-c", ""), HERE)], PlainLauncher())
+    supervisor.start()
+    timer = threading.Timer(0.8, release.set)
+    timer.start()
+    try:
+        supervisor.stop(1000)
+        assert cleaned.is_set()
+    finally:
+        release.set()
+        timer.join()
+        assert cleaned.wait(3)
