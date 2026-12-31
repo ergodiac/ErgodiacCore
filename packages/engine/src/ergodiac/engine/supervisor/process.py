@@ -59,6 +59,8 @@ _SECOND = 1_000_000_000
 # All times are from `perf_counter_ns`. On Windows, `monotonic_ns` may change only every 16 ms.
 # How long to wait for a program that closed its output, or for output that a lost child holds.
 _PATIENCE = 0.5
+# Leave time to drain the pipes, query systemd and clear the scope.
+_FINISH_PATIENCE = 27
 _LOG = logging.getLogger(__name__)
 _RUST_START = threading.Lock()
 
@@ -110,6 +112,7 @@ class _ProcessBot:
         self._exited = threading.Event()
         self._gone = threading.Event()
         self._drain_until: int | None = None
+        self._waiter: threading.Thread | None = None
         self._close_after_exit = False
         self._threads: list[threading.Thread] = []
         self.started = time.perf_counter_ns()
@@ -187,11 +190,12 @@ class _ProcessBot:
             (self._write, pipes[0]),
             (self._read, pipes[1], launched),
             (self._keep_log, pipes[2]),
-            (self._await_end, launched),
         ):
             thread = threading.Thread(target=work, args=values, daemon=True)
             thread.start()
             self._threads.append(thread)
+        self._waiter = threading.Thread(target=self._await_end, args=(launched,), daemon=True)
+        self._waiter.start()
 
     def fail_start(self, error: OSError) -> None:
         """Record that the launcher or starter could not start the bot."""
@@ -219,13 +223,18 @@ class _ProcessBot:
     def join(self, until: int) -> None:
         for thread in self._threads:
             thread.join(_remaining(until))
-        with self._changes.condition:
-            if not self._gone.is_set():
-                # The waiter still needs the launcher's resources to find the reason for exit.
-                self._close_after_exit = True
-                return
-        if self._launched is not None:
-            self._launched.close()
+
+    def join_waiter(self, until: int) -> None:
+        if self._waiter is not None:
+            self._waiter.join(_remaining(until))
+        if sys.platform == "win32":
+            # Keep the job's accounting available until stop.
+            with self._changes.condition:
+                if not self._gone.is_set():
+                    self._close_after_exit = True
+                    return
+            if self._launched is not None:
+                self._launched.close()
 
     # The threads.
 
@@ -386,7 +395,7 @@ class _ProcessBot:
                 self._finish("exited", at, f"it ended with code {code}")
             self._to_write.put(None)
             self._gone.set()
-            close = self._close_after_exit
+            close = sys.platform != "win32" or self._close_after_exit
         if close:
             launched.close()
 
@@ -503,9 +512,13 @@ class ProcessSupervisor(_Setup):
         forced = [not bot.wait_exited(until) for bot in self._bots]
         for bot in self._bots:
             bot.end()
-        until = time.perf_counter_ns() + int(_PATIENCE * _SECOND)
+        now = time.perf_counter_ns()
+        until = now + int(_PATIENCE * _SECOND)
         for bot in self._bots:
             bot.join(until)
+        finish = now + _FINISH_PATIENCE * _SECOND
+        for bot in self._bots:
+            bot.join_waiter(finish)
         return forced
 
 
