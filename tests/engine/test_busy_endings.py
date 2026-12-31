@@ -42,3 +42,21 @@ def test_a_busy_bot_stopped_for_unread_input_keeps_its_busy_flag(monkeypatch):
         ("limit_exceeded", True),
         ("crash", None),
     ]
+
+
+@pytest.mark.parametrize("ending", ["exited", {"type": "error", "message": "stopped"}])
+def test_a_late_answer_before_the_crash_does_not_make_the_bot_free(ending):
+    def bot(message):
+        if message["type"] == "act" and message["id"] == 1:
+            # This comes during request 2, when the bot already owed it.
+            yield 150, {"type": "action", "id": 1, "action": {"kind": "go", "n": 0}}
+            yield 1, ending
+        else:
+            yield from good(message)
+
+    played = play(Turns, bot, about={"handles_faults": True, "max_steps": 3})
+    answers = [answer for step in played.replay.steps for answer in step.actions]
+    assert [(answer.status, answer.busy) for answer in answers[:2]] == [
+        ("timeout", None),
+        ("crash", True),
+    ]
