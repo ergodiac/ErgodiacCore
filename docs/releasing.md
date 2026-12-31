@@ -97,6 +97,10 @@ A pending publisher does not reserve the name. Until the upload, someone else ca
 
 ### 1. Prepare a pull request
 
+Move `exclude-newer` in the root `pyproject.toml` to the new release's cutoff in UTC. Resolve
+Hatchling and `editables` with that cutoff for Python 3.11 and later, then update all the build pins
+before running `uv lock`.
+
 1. Set the version everywhere. For example, from 0.0.0 to 0.0.1:
 
    ```sh
