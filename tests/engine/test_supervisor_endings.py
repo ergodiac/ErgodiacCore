@@ -5,6 +5,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -150,3 +151,48 @@ def test_a_slow_reset_clears_the_failed_scope(monkeypatch, tmp_path):
                 capture_output=True,
                 check=False,
             )
+
+
+@fenced
+def test_a_scope_that_fails_after_the_first_query_is_cleared(monkeypatch, tmp_path):
+    systemctl = shutil.which("systemctl")
+    assert systemctl is not None
+    failed = tmp_path / "failed-scope"
+    wrapper = tmp_path / "systemctl"
+    wrapper.write_text(
+        "#!/bin/sh\n"
+        f"failed={shlex.quote(str(failed))}\n"
+        'case "$2:$3" in\n'
+        "  show:ergodiac-*.scope)\n"
+        '    if [ -f "$failed" ]; then\n'
+        "      printf 'LoadState=loaded\\nActiveState=failed\\nResult=resources\\n'\n"
+        "    else\n"
+        '      : > "$failed"\n'
+        "      printf 'LoadState=not-found\\nActiveState=inactive\\nResult=success\\n'\n"
+        "    fi ;;\n"
+        '  reset-failed:ergodiac-*.scope) /bin/rm -f -- "$failed" ;;\n'
+        f'  *) exec {shlex.quote(systemctl)} "$@" ;;\n'
+        "esac\n"
+    )
+    wrapper.chmod(0o700)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
+    fence = Fence()
+    plan = fence.plan
+
+    def gate_scope(program, limits, seat):
+        planned = plan(program, limits, seat)
+        gate = "import signal; signal.alarm(5); print('ready', flush=True); input()"
+        return replace(
+            planned,
+            command=(sys.executable, "-c", gate),
+            files=(),
+            status=None,
+            arguments=(),
+        )
+
+    monkeypatch.setattr(fence, "plan", gate_scope)
+    with Running(fence, odd("echo")) as (supervisor, bot):
+        assert _next_fact(supervisor, bot).line == b"ready"
+        bot.end()
+        assert _next_fact(supervisor, bot).kind == "exited"
+    assert not failed.exists()

@@ -92,6 +92,10 @@ fn child_status(fd: BorrowedFd<'_>) -> rustix::io::Result<Option<WaitIdStatus>> 
 }
 
 impl Program {
+    pub(crate) fn scope_is_missing(&self) -> bool {
+        self.group.as_ref().is_some_and(|group| !group.exists())
+    }
+
     /// The process handle that becomes readable when the child exits.
     pub fn pidfd(&self) -> Option<BorrowedFd<'_>> {
         self.running.as_ref().map(|running| running.pidfd.as_fd())
