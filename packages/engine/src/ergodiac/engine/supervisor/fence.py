@@ -188,9 +188,18 @@ def _scope_facts(group: Path, *, wait_for_scope: bool) -> dict[str, str]:
 def _kill_unstarted_scope(group: Path) -> None:
     missing = not group.exists()
     _kill_group(group)
+    failed = False
     with suppress(FenceError):
-        if _scope_facts(group, wait_for_scope=missing).get("ActiveState") == "failed":
-            _ = _systemctl("reset-failed", group.name)
+        failed = _scope_facts(group, wait_for_scope=missing).get("ActiveState") == "failed"
+    _clear_scope(group.name, stop=not failed)
+
+
+def _clear_scope(unit: str, *, stop: bool) -> None:
+    if stop:
+        with suppress(FenceError):
+            _ = _systemctl("stop", unit, timeout=_PATIENCE)
+    with suppress(FenceError):
+        _ = _systemctl("reset-failed", unit)
 
 
 @final
@@ -208,6 +217,7 @@ class _Fenced:
         self._forced = False
         self._wait_for_scope = False
         self._failed = False
+        self._stop_scope = False
         self._freezer: int | None = None
         self._closed = False
         # A signal may end the bot from inside a pause, in the thread that already holds the lock.
@@ -267,6 +277,8 @@ class _Fenced:
     def broken_limit(self) -> str | None:
         until = time.monotonic() + _PATIENCE
         limit = None
+        self._stop_scope = self._forced
+        retry = False
         while time.monotonic() < until:
             facts = _scope_facts(self._group, wait_for_scope=self._wait_for_scope)
             self._wait_for_scope = False
@@ -274,8 +286,13 @@ class _Fenced:
             if facts.get("Result") == "oom-kill":
                 # The reason can come before the end. `close` can only make systemd forget the end.
                 limit = "it used too much memory"
-            if self._failed or facts.get("ActiveState") == "inactive":
+            if self._failed:
+                self._stop_scope = False
                 break
+            if facts.get("ActiveState") == "inactive" or (self._forced and retry):
+                break
+            # Give a final result that is already on its way one more chance to arrive.
+            retry = True
             time.sleep(0.01)
         return limit
 
@@ -313,10 +330,11 @@ class _Fenced:
         if self._status >= 0:
             os.close(self._status)
             self._status = -1
-        if self._failed:
+        if self._failed or self._stop_scope:
+            stop = self._stop_scope
+            self._stop_scope = False
             self._failed = False
-            with suppress(FenceError):  # Then the user's systemd remembers it, which is harmless.
-                _ = _systemctl("reset-failed", self._group.name)
+            _clear_scope(self._group.name, stop=stop)
 
 
 def start_fenced(plan: Plan) -> Launched:
@@ -489,11 +507,14 @@ class Fence:
                 "list-units", "ergodiac-*.scope", "--all", "--plain", "--no-legend", "--full"
             )
             for line in units.splitlines():
-                unit = line.split()[0]
+                unit, _, state, *_ = line.split(maxsplit=3)
                 runner = unit.split("-")[1]
-                if runner.isdigit() and not _is_running(int(runner)):
-                    _ = _systemctl("kill", "--signal=KILL", unit) if " running " in line else None
-                    _ = _systemctl("reset-failed", unit) if " failed " in line else None
+                if (
+                    state in {"active", "failed"}
+                    and runner.isdigit()
+                    and not _is_running(int(runner))
+                ):
+                    _clear_scope(unit, stop=state == "active")
 
 
 def _is_running(pid: int) -> bool:

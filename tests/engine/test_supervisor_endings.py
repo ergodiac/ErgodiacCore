@@ -154,23 +154,30 @@ def test_a_slow_reset_clears_the_failed_scope(monkeypatch, tmp_path):
 
 
 @fenced
-def test_a_scope_that_fails_after_the_first_query_is_cleared(monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    ("load", "state"), [("not-found", "inactive"), ("loaded", "inactive"), ("loaded", "active")]
+)
+def test_a_scope_left_after_early_stop_is_cleared(monkeypatch, tmp_path, load, state):
     systemctl = shutil.which("systemctl")
     assert systemctl is not None
     failed = tmp_path / "failed-scope"
+    stopped = tmp_path / "stopped-scope"
     wrapper = tmp_path / "systemctl"
     wrapper.write_text(
         "#!/bin/sh\n"
         f"failed={shlex.quote(str(failed))}\n"
+        f"stopped={shlex.quote(str(stopped))}\n"
         'case "$2:$3" in\n'
         "  show:ergodiac-*.scope)\n"
-        '    if [ -f "$failed" ]; then\n'
+        f'    if [ -f "$failed" ] && [ "{state}" = inactive ]; then\n'
         "      printf 'LoadState=loaded\\nActiveState=failed\\nResult=resources\\n'\n"
         "    else\n"
         '      : > "$failed"\n'
-        "      printf 'LoadState=not-found\\nActiveState=inactive\\nResult=success\\n'\n"
+        f"      printf 'LoadState={load}\\nActiveState={state}\\nResult=success\\n'\n"
         "    fi ;;\n"
-        '  reset-failed:ergodiac-*.scope) /bin/rm -f -- "$failed" ;;\n'
+        '  stop:ergodiac-*.scope) : > "$stopped" ;;\n'
+        f'  reset-failed:ergodiac-*.scope) if [ "{state}" = inactive ] '
+        '|| [ -f "$stopped" ]; then /bin/rm -f -- "$failed"; fi ;;\n'
         f'  *) exec {shlex.quote(systemctl)} "$@" ;;\n'
         "esac\n"
     )

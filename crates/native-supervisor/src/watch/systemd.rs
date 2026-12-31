@@ -23,8 +23,8 @@ const DEADLINE: Duration = Duration::from_secs(3);
 const RESET_DEADLINE: Duration = Duration::from_secs(10);
 const EXIT_DEADLINE: Duration = Duration::from_millis(500);
 const SCOPE_APPEARANCE: Duration = Duration::from_millis(150);
-// Allow for the launcher to exit, both systemctl commands and a little scheduling time.
-pub(super) const FINISH_DEADLINE: Duration = Duration::from_secs(14);
+// Allow for the launcher to exit, show, stop, reset and a little scheduling time.
+pub(super) const FINISH_DEADLINE: Duration = Duration::from_secs(17);
 const RETRY: Duration = Duration::from_millis(10);
 
 #[derive(Debug)]
@@ -91,8 +91,8 @@ impl Fenced {
                     program.end();
                     let _ = await_exit(&program, after(EXIT_DEADLINE));
                     let forced = program.forced();
-                    let limit = if forced && missing_scope {
-                        query_limit(&mut plan, &unit, true)
+                    let limit = if forced {
+                        query_limit(&mut plan, &unit, true, missing_scope)
                     } else {
                         broken_limit(&mut plan, &unit)
                     };
@@ -107,15 +107,15 @@ impl Fenced {
                 }));
                 // A failed query still leaves a scope to clear. Publish its error before
                 // trying systemd again so the second command cannot delay that fact.
-                let reset_after_error = answer.is_ok_and(|answer| {
-                    let reset = answer.limit.is_err();
+                let clear_after_error = answer.ok().and_then(|answer| {
+                    let clear = answer.limit.is_err().then_some(answer.forced);
                     let _ = report.send(answer);
-                    reset
+                    clear
                 });
                 drop(report);
                 wake(&wake_fd);
-                if reset_after_error {
-                    reset_failed(&mut plan, &unit);
+                if let Some(stop) = clear_after_error {
+                    clear_scope(&mut plan, &unit, stop);
                 }
             })
             .ok();
@@ -212,13 +212,19 @@ fn interpret(text: &str) -> Answer {
 }
 
 fn broken_limit(plan: &mut Plan, unit: &OsStr) -> Result<bool, String> {
-    query_limit(plan, unit, false)
+    query_limit(plan, unit, false, false)
 }
 
-fn query_limit(plan: &mut Plan, unit: &OsStr, wait_for_scope: bool) -> Result<bool, String> {
+fn query_limit(
+    plan: &mut Plan,
+    unit: &OsStr,
+    forced: bool,
+    wait_for_scope: bool,
+) -> Result<bool, String> {
     let until = after(DEADLINE);
     let mut oom = false;
     let mut retry = false;
+    let mut seen = false;
     let mut appearance = None;
     while !retry || now() < until {
         let args = [
@@ -233,7 +239,7 @@ fn query_limit(plan: &mut Plan, unit: &OsStr, wait_for_scope: bool) -> Result<bo
         ];
         let text = match systemctl(plan, &args, appearance.unwrap_or(until)) {
             Ok(text) => text,
-            Err(_) if appearance.is_some() => return Ok(oom),
+            Err(_) if appearance.is_some() => break,
             // The first question has the full deadline. Later ones can be cut short.
             Err(error) if retry && error.kind() == io::ErrorKind::TimedOut => break,
             Err(error) => return Err(format!("the user's systemd does not answer: {error}")),
@@ -245,27 +251,28 @@ fn query_limit(plan: &mut Plan, unit: &OsStr, wait_for_scope: bool) -> Result<bo
         if pending {
             // systemd can still create a failed scope from the killed launcher's request.
             appearance.get_or_insert_with(|| after(SCOPE_APPEARANCE).min(until));
-        } else if answer.final_state {
-            if answer.failed {
-                reset_failed(plan, unit);
+        } else if answer.final_state || (forced && seen) {
+            if answer.failed || forced {
+                clear_scope(plan, unit, !answer.failed);
             }
             return Ok(oom);
         } else {
             appearance = None;
+            seen = true;
         }
         retry = true;
         thread::sleep(remaining(appearance.unwrap_or(until)).min(RETRY));
     }
-    if appearance.is_some() {
-        return Ok(oom);
-    }
     // The scope can become failed after the last answer. Try to clear it even though
     // we have already stopped asking about its state.
-    reset_failed(plan, unit);
+    clear_scope(plan, unit, forced);
     Ok(oom)
 }
 
-fn reset_failed(plan: &mut Plan, unit: &OsStr) {
+fn clear_scope(plan: &mut Plan, unit: &OsStr, stop: bool) {
+    if stop {
+        let _ = systemctl(plan, &["stop".as_ref(), unit], after(DEADLINE));
+    }
     // An inactive or already removed scope needs no further cleanup.
     let _ = systemctl(
         plan,
