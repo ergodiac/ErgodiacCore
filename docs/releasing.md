@@ -97,9 +97,13 @@ A pending publisher does not reserve the name. Until the upload, someone else ca
 
 ### 1. Prepare a pull request
 
-Move `exclude-newer` in the root `pyproject.toml` to the new release's cutoff in UTC. Resolve
-Hatchling and `editables` with that cutoff for Python 3.11 and later, then update all the build pins
-before running `uv lock`.
+First bring the build tools up to date. Their versions are fixed in the root `pyproject.toml`, so that a
+release never takes a version that appeared a moment ago. Set `exclude-newer` there to a day that has
+passed. This command then prints the versions for `build-constraint-dependencies`:
+
+```sh
+printf 'hatchling\neditables\n' | uv pip compile - --no-header --no-annotate
+```
 
 1. Set the version everywhere. For example, from 0.0.0 to 0.0.1:
 
