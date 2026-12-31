@@ -19,6 +19,8 @@ import pytest
 from repo_files import ROOT, run
 
 LEGAL = ("LICENSE", "NOTICE")
+# The compiled module contains parts of Rust's standard library, which asks for a notice of its own.
+NATIVE_LEGAL = ("LICENSE", "LICENSE-THIRD-PARTY", "NOTICE")
 PROJECTS = {
     project["name"]: (path.parent, project)
     for path in sorted((ROOT / "packages").glob("*/pyproject.toml"))
@@ -28,6 +30,10 @@ BUILT = sorted(set(PROJECTS) - {"ergodiac-native"})
 WHEELS = [(name, "*") for name in BUILT]
 if os.environ.get("ERGODIAC_DIST"):
     WHEELS.extend(("ergodiac-native", f"*-manylinux_2_28_{arch}") for arch in ("x86_64", "aarch64"))
+
+
+def legal(name: str) -> tuple[str, ...]:
+    return NATIVE_LEGAL if name == "ergodiac-native" else LEGAL
 
 
 @pytest.fixture(scope="module")
@@ -74,17 +80,24 @@ def test_there_is_nothing_else_to_upload(dist):
 def test_the_licence_in_each_package_is_the_one_of_the_repository(name):
     folder, project = PROJECTS[name]
     assert project["license"] == "Apache-2.0"
-    assert project["license-files"] == list(LEGAL)
+    assert project["license-files"] == list(legal(name))
     for file in LEGAL:
         assert (folder / file).read_bytes() == (ROOT / file).read_bytes(), file
+
+
+def test_the_native_package_has_the_notice_of_the_unicode_tables():
+    text = (ROOT / "packages/native/LICENSE-THIRD-PARTY").read_text(encoding="utf-8")
+    assert "UNICODE LICENSE V3" in text
+    assert "Copyright © 1991-2024 Unicode, Inc." in text
+    assert "this copyright and permission notice appear with all copies" in " ".join(text.split())
 
 
 @pytest.mark.parametrize(("name", "suffix"), WHEELS)
 def test_every_wheel_contains_the_licence_and_the_notice(dist, name, suffix):
     installed = wheel(dist, name, suffix)
     [info] = {member.partition("/")[0] for member in installed if ".dist-info/" in member}
-    for file in LEGAL:
-        assert installed[f"{info}/licenses/{file}"] == (ROOT / file).read_bytes()
+    for file in legal(name):
+        assert installed[f"{info}/licenses/{file}"] == (PROJECTS[name][0] / file).read_bytes()
 
 
 @pytest.mark.parametrize("name", BUILT)
@@ -101,7 +114,7 @@ def test_the_page_on_pypi_is_complete(dist, name, suffix):
     assert page["Version"] == PROJECTS[name][1]["version"]
     assert page["Summary"]
     assert page["License-Expression"] == "Apache-2.0"
-    assert page.get_all("License-File") == list(LEGAL)
+    assert page.get_all("License-File") == list(legal(name))
     assert page["Requires-Python"] == PROJECTS[name][1]["requires-python"]
     content_type = "text/markdown"
     if name == "ergodiac-native":
