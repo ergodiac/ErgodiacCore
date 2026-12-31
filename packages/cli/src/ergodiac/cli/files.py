@@ -1,9 +1,17 @@
 """Looks at a place that the user named."""
 
 from pathlib import Path
-from stat import S_ISREG
+from stat import S_ISDIR, S_ISREG
 
-__all__ = ["is_file"]
+__all__ = ["is_directory", "is_file"]
+
+
+def is_directory(path: Path) -> bool:
+    """Check for a directory and let access errors reach the caller."""
+    try:
+        return S_ISDIR(path.stat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
 
 
 def is_file(path: Path) -> bool:

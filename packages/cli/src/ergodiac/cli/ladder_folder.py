@@ -7,7 +7,7 @@ from typing import Annotated, Final, final
 from pydantic import Field, ValidationError
 
 from ergodiac.cli.bots import check_files
-from ergodiac.cli.files import is_file
+from ergodiac.cli.files import is_directory, is_file
 from ergodiac.cli.find import printable
 from ergodiac.cli.problem import Problem
 from ergodiac.core.bots import BotFilesError, bot_files, bot_hash
@@ -117,8 +117,9 @@ class LadderFolder:
             Problem: If a bot cannot be used, or an author has no bot.
         """
         known = {entry.name: entry for entry in store.entries()}
-        found = {entry.name: entry for entry in map(self._entry, self._names())}
-        if strange := set(self.settings.authors) - set(found) - set(known):
+        names = self._names()
+        found = {entry.name: entry for name in names if (entry := self._entry(name)) is not None}
+        if strange := set(self.settings.authors) - set(names) - set(known):
             message = f"ladder.toml has an author for {sorted(strange)[0]!r}, but there is no bot"
             raise Problem(message)
         news: list[str] = []
@@ -137,7 +138,7 @@ class LadderFolder:
         return news
 
     def _names(self) -> list[str]:
-        if not self.bots.is_dir():
+        if not is_directory(self.bots):
             message = (
                 f"there is no folder {self.bots}. Put a folder with a bot.py for each bot in it"
             )
@@ -145,17 +146,23 @@ class LadderFolder:
         return sorted(
             folder.name
             for folder in self.bots.iterdir()
-            if folder.is_dir() and not folder.name.startswith((".", "_"))
+            if not folder.name.startswith((".", "_")) and is_directory(folder)
         )
 
-    def _entry(self, name: str) -> Entry:
+    def _entry(self, name: str) -> Entry | None:
         bot = self.bot(name)
-        if not is_file(bot.folder / "bot.py"):
-            message = f"the folder {bot.folder} has no bot.py"
-            raise Problem(message)
-        check_files(bot.folder)
         try:
+            if not is_file(bot.folder / "bot.py"):
+                if not is_directory(bot.folder):
+                    return None
+                message = f"the folder {bot.folder} has no bot.py"
+                raise Problem(message)
+            check_files(bot.folder)
             version = bot_hash(bot.command, bot_files(bot.folder))
+        except (FileNotFoundError, NotADirectoryError):
+            if not is_directory(bot.folder):
+                return None
+            raise
         except BotFilesError as error:
             message = f"the bot {name} cannot be used: {error}"
             raise Problem(message) from error
