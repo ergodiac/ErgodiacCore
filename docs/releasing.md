@@ -185,7 +185,8 @@ first release. Correct it after the first one. These points were not tried:
 - The workflow has never run on GitHub. The build commands were run by hand on x86_64 Linux. The
   archive checks used a copy of the x86_64 wheel under the aarch64 filename. The aarch64 build and
   the artifact transfer between jobs still need a run on GitHub.
-- Whether the build jobs can check out this public repository with empty permissions.
+- That a job without any permissions can check out this public repository. If it cannot, `native`
+  fails and nothing is published. Then give `native` and `build` the permission `contents: read`.
 - The names of buttons and fields on PyPI and GitHub may differ a little.
 - The limit of three pending publishers, and the need for different environments, are not in PyPI's
   documentation. They were read in the
