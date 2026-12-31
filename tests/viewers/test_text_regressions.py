@@ -27,7 +27,9 @@ def replay_with_debug(example, debug):
     )
 
 
-@pytest.mark.parametrize("mark", [{"value": "secret"}, {"visible_to": [0]}])
+@pytest.mark.parametrize(
+    "mark", [{"value": "secret"}, {"visible_to": [0]}, {"visible_to": "all", "value": "secret"}]
+)
 def test_broken_hidden_marks_in_debug_are_json(example, mark):
     text = "\n".join(text_view(replay_with_debug(example, {"$hidden": mark})))
     assert f"debug: {json.dumps({'$hidden': mark}, ensure_ascii=False)}" in text

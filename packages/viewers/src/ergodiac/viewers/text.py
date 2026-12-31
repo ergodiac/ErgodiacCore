@@ -64,8 +64,11 @@ def clean(text: str) -> str:
 
     Returns:
         One line, in which every character that cannot be seen is written as an escape such as
-        `\u001b`. Selectors stay after visible characters, as in emoji; elsewhere they are escaped.
+        `\u001b`. This covers control characters, line breaks and changes of the writing direction.
+        A variation selector stays if it follows a character that can be seen, as in many emoji.
     """
+    if text.isascii() and text.isprintable():
+        return text
     return "".join(
         char
         if char.isprintable()
@@ -100,11 +103,10 @@ def _value(value: JsonValue) -> str:
     if "$redacted" in value:
         return "<hidden>"
     marker = value.get("$hidden")
-    if isinstance(marker, dict) and {"visible_to", "value"} <= marker.keys():
-        listed = marker["visible_to"]
-        seats = (
-            [seat for seat in listed if isinstance(seat, int)] if isinstance(listed, list) else []
-        )
+    listed = marker.get("visible_to") if isinstance(marker, dict) else None
+    # The reader does not check the marks in `debug`. A broken one is shown as it is.
+    if isinstance(marker, dict) and isinstance(listed, list) and "value" in marker:
+        seats = [seat for seat in listed if isinstance(seat, int)]
         return f"<{_value(marker['value'])} known to {_players(seats)}>"
     fields = (
         f"{json.dumps(name, ensure_ascii=False)}: {_value(item)}" for name, item in value.items()
