@@ -1,7 +1,9 @@
 """Runs each bot as a program of its own, with threads that carry its lines."""
 
 import logging
+import select
 import subprocess
+import sys
 import threading
 import time
 from collections import deque
@@ -61,6 +63,10 @@ _LOG = logging.getLogger(__name__)
 _RUST_START = threading.Lock()
 
 
+def _remaining(until: int) -> float:
+    return max(0, until - time.perf_counter_ns()) / _SECOND
+
+
 class _KeepError(Exception):
     """What a bot was sent cannot be kept."""
 
@@ -101,7 +107,10 @@ class _ProcessBot:
         self._log = bytearray()
         self._drained = threading.Event()
         self._log_ended = threading.Event()
+        self._exited = threading.Event()
         self._gone = threading.Event()
+        self._drain_until: int | None = None
+        self._close_after_exit = False
         self._threads: list[threading.Thread] = []
         self.started = time.perf_counter_ns()
 
@@ -199,12 +208,22 @@ class _ProcessBot:
         self._to_write.put(None)
 
     def wait_gone(self, until: int) -> bool:
-        return self._gone.wait(max(0, until - time.perf_counter_ns()) / _SECOND)
+        return self._gone.wait(_remaining(until))
 
-    def join(self) -> None:
-        # A thread is left behind only if a child has escaped and holds a pipe open.
+    def wait_exited(self, until: int) -> bool:
+        if self._launched is None or self._exited.wait(_remaining(until)):
+            return True
+        # The process may already be gone while its waiter has yet to run.
+        return self._launched.process.poll() is not None
+
+    def join(self, until: int) -> None:
         for thread in self._threads:
-            thread.join(_PATIENCE)
+            thread.join(_remaining(until))
+        with self._changes.condition:
+            if not self._gone.is_set():
+                # The waiter still needs the launcher's resources to find the reason for exit.
+                self._close_after_exit = True
+                return
         if self._launched is not None:
             self._launched.close()
 
@@ -220,14 +239,17 @@ class _ProcessBot:
         # The time is taken while the lock is held. So if the loop finds nothing at the deadline,
         # nothing can still turn up with an earlier time.
         with self._changes.condition:
+            if self._gone.is_set():
+                return
             self._facts.append(Fact(kind, time.perf_counter_ns(), line))
             self._changes.notify()
 
-    def _mark_ending(self) -> None:
+    def _mark_ending(self) -> int:
         with self._changes.condition:
             if self._ending is None:
                 self._ending = time.perf_counter_ns()
                 self._changes.notify()
+            return self._ending
 
     def _too_much(self, lines: int, thrown: int) -> bool:
         with self._changes.condition:
@@ -242,18 +264,41 @@ class _ProcessBot:
                 launched.end()
         self._drained.set()
         # Without its output, the bot can do nothing more.
-        self._mark_ending()
+        _ = self._mark_ending()
         try:
             _ = launched.process.wait(_PATIENCE)
         except subprocess.TimeoutExpired:
             launched.end()
+
+    def _read_chunks(self, pipe: int) -> Iterable[bytes]:
+        if sys.platform == "win32":
+            # The job closes the other ends of the pipes, and Windows cannot poll them.
+            while chunk := read(pipe, _CHUNK):
+                yield chunk
+            return
+
+        ready = select.poll()
+        ready.register(pipe, select.POLLIN)
+        while True:
+            until = self._drain_until
+            if until is not None and not _remaining(until):
+                return
+            # Check periodically for the bot's exit. Then take what is ready without waiting
+            # for another write or for a child holding the pipe to close it.
+            if not ready.poll(50 if until is None else 0):
+                if until is None:
+                    continue
+                return
+            if not (chunk := read(pipe, _CHUNK)):
+                return
+            yield chunk
 
     def _read_lines(self, output: int) -> bool:
         """Read until the output closes, or until the bot has written too much, which gives True."""
         start = b""  # Of a line whose end has not come yet.
         skipping = False  # The line was reported as too long, and its rest is thrown away.
         lines = thrown = 0
-        while chunk := read(output, _CHUNK):
+        for chunk in self._read_chunks(output):
             *whole, start = (start + chunk).split(b"\n")
             for line in whole:
                 lines += not skipping
@@ -312,33 +357,38 @@ class _ProcessBot:
 
     def _keep_log(self, pipe: IO[bytes]) -> None:
         with pipe:
-            while chunk := read(pipe.fileno(), _CHUNK):
+            for chunk in self._read_chunks(pipe.fileno()):
                 with self._changes.condition:
                     self._log += chunk[: MAX_LOG - len(self._log)]
         self._log_ended.set()
 
     def _await_end(self, launched: Launched) -> None:
         code = launched.process.wait()
-        self._mark_ending()
+        at = self._mark_ending()
+        self._exited.set()
         launched.end()  # Its children.
         # The lines that are already in the pipe come first.
-        _ = self._drained.wait(_PATIENCE)
-        _ = self._log_ended.wait(_PATIENCE)
+        until = time.perf_counter_ns() + int(_PATIENCE * _SECOND)
+        self._drain_until = until
+        _ = self._drained.wait(_remaining(until))
+        _ = self._log_ended.wait(_remaining(until))
         try:
             limit = launched.broken_limit()
             failure = None if limit else launched.not_started(self.take_log())
         except OSError as error:
             limit, failure = None, (str(error), False)
         with self._changes.condition:
-            at = self._ending or time.perf_counter_ns()
             if limit is not None:
                 self._finish("limit_exceeded", at, limit)
             elif failure is not None:
                 self._finish("not_started", at, failure[0], by_bot=failure[1])
             else:
                 self._finish("exited", at, f"it ended with code {code}")
-        self._to_write.put(None)
-        self._gone.set()
+            self._to_write.put(None)
+            self._gone.set()
+            close = self._close_after_exit
+        if close:
+            launched.close()
 
 
 class _Setup:
@@ -450,11 +500,12 @@ class ProcessSupervisor(_Setup):
             bot.resume()
             bot.close_input()
         until = time.perf_counter_ns() + grace_ms * 1_000_000
-        forced = [not bot.wait_gone(until) for bot in self._bots]
+        forced = [not bot.wait_exited(until) for bot in self._bots]
         for bot in self._bots:
             bot.end()
+        until = time.perf_counter_ns() + int(_PATIENCE * _SECOND)
         for bot in self._bots:
-            bot.join()
+            bot.join(until)
         return forced
 
 
