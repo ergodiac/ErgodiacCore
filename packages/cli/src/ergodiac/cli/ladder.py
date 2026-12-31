@@ -14,7 +14,7 @@ from uuid import uuid4
 
 from ergodiac.cli.find import find_game, printable
 from ergodiac.cli.ladder_folder import LadderFolder
-from ergodiac.cli.ladder_game import Task, play_apart
+from ergodiac.cli.ladder_game import BotGoneError, Task, play_apart
 from ergodiac.cli.problem import Problem
 from ergodiac.cli.stopping import bot_launcher
 from ergodiac.core.boundary import Description, GameError
@@ -126,12 +126,16 @@ def _fence_holds() -> bool:
     return False
 
 
-def _play(ladder: Ladder, folder: LadderFolder, about: Description, rounds: int | None) -> None:
-    """Play until the user stops it, or until so many rounds are over."""
+def _show_play_notice(folder: LadderFolder) -> None:
     if not folder.settings.ranked:
         print(_OPEN, file=sys.stderr, flush=True)
     elif folder.packages is None:
         print(_BARE, file=sys.stderr, flush=True)
+
+
+def _play(ladder: Ladder, folder: LadderFolder, about: Description, rounds: int | None) -> None:
+    """Play until the user stops it, or until so many rounds are over."""
+    _show_play_notice(folder)
     end = None if rounds is None else ladder.store.last_round() + rounds
     if end is not None and ladder.open_game() is not None:
         end -= 1  # The round that was interrupted is the first one.
@@ -152,9 +156,12 @@ def _play(ladder: Ladder, folder: LadderFolder, about: Description, rounds: int 
                 raise Problem(message)
             if folder.settings.ranked and (fence_until is None or time.monotonic() >= fence_until):
                 fence_until = time.monotonic() + _FENCE_SECONDS if _fence_holds() else None
-            game = _play_one(
-                planned, folder, about, ladder.store, fence_holds=fence_until is not None
-            )
+            try:
+                game = _play_one(
+                    planned, folder, about, ladder.store, fence_holds=fence_until is not None
+                )
+            except BotGoneError:
+                continue  # Refresh will mark the bot gone and skip the rest of its table.
             if game.result.status != "completed":
                 fence_until = None
             paused = ladder.add(game)

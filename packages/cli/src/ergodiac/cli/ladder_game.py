@@ -13,6 +13,7 @@ from typing import cast
 
 from pydantic import Field
 
+from ergodiac.cli.files import is_directory
 from ergodiac.cli.find import find_game
 from ergodiac.cli.problem import Problem, Stopped
 from ergodiac.cli.stopping import bot_launcher
@@ -25,11 +26,17 @@ from ergodiac.engine import MatchRequest, run_match
 from ergodiac.engine.run import best_launcher
 from ergodiac.engine.supervisor import Fence, Launcher
 
-__all__ = ["Task", "main", "play_apart"]
+__all__ = ["BotGoneError", "Task", "main", "play_apart"]
 
 _REPLAY = "replay.jsonl"
 _WRONG = 3  # The exit status if the match could not even be tried.
+_GONE = 4  # A bot folder was removed before the game could start.
+_GONE_NOTICE = "a bot folder was removed"
 _GRACE = 10  # So many seconds has the process to end its bots.
+
+
+class BotGoneError(Exception):
+    """The ladder must look at its bots again before playing."""
 
 
 class Task(InputModel):
@@ -63,6 +70,7 @@ def play_apart(task: Task, seconds: float) -> tuple[Replay | None, Result]:
 
     Raises:
         Problem: If the game cannot be played at all, so that trying again would not help.
+        BotGoneError: If a bot left before the game could start.
     """
     command = [sys.executable, "-m", "ergodiac.cli.ladder_game"]
     late = False
@@ -80,6 +88,9 @@ def play_apart(task: Task, seconds: float) -> tuple[Replay | None, Result]:
     words = said.decode(errors="replace").strip()
     if process.returncode == _WRONG:
         raise Problem(words)
+    if process.returncode == _GONE and _GONE_NOTICE in words.splitlines():
+        task.folder.rmdir()
+        raise BotGoneError
     file = task.folder / _REPLAY
     replay = read_replay(file) if file.exists() else None
     if replay is not None and replay.result is not None:
@@ -89,6 +100,18 @@ def play_apart(task: Task, seconds: float) -> tuple[Replay | None, Result]:
     else:
         result = _void("host_fault", f"the process of the match ended early: {words[-500:]}")
     _compress(task.folder)
+    if (
+        not task.request.ranked
+        and result.status == "void"
+        and any(
+            fault.code == "crash"
+            and fault.step is None
+            and fault.seat is not None
+            and not is_directory(task.request.bots[fault.seat].folder)
+            for fault in result.faults
+        )
+    ):
+        raise BotGoneError
     return replay, result
 
 
@@ -133,9 +156,24 @@ def main() -> int:
                 launcher = best_launcher()
         with bot_launcher(launcher) as watch:
             host = connect(find_game(task.game), cast("dict[str, object]", task.config))
-            _ = run_match(
-                task.request, host, task.folder / _REPLAY, launcher=watch, author_files=task.folder
-            )
+            try:
+                _ = run_match(
+                    task.request,
+                    host,
+                    task.folder / _REPLAY,
+                    launcher=watch,
+                    author_files=task.folder,
+                )
+            except (FileNotFoundError, NotADirectoryError) as error:
+                filename = cast("str | None", error.filename)
+                if filename is not None and any(
+                    Path(filename).absolute().is_relative_to(bot.folder.absolute())
+                    and not is_directory(bot.folder)
+                    for bot in task.request.bots
+                ):
+                    print(_GONE_NOTICE, file=sys.stderr)
+                    return _GONE
+                raise
     except (Problem, GameError, ValueError, OSError) as error:
         print(error, file=sys.stderr)
         return _WRONG

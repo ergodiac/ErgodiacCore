@@ -67,6 +67,8 @@ def bot_files(folder: Path) -> dict[str, Path]:
                 elif entry.is_file(follow_symlinks=False):
                     found[name] = Path(entry.path)
                 else:
+                    # A removed entry is a missing file, not an unsupported file type.
+                    _ = entry.stat(follow_symlinks=False)
                     message = f"{name!a} is not an ordinary file or folder. Use a copy, not a link"
                     raise BotFilesError(message)
     return dict(sorted(found.items(), key=lambda item: item[0].encode()))
