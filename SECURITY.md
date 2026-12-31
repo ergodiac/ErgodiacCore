@@ -19,17 +19,24 @@ publish it, or agree a different date with us. We will credit you if you wish.
 
 ## Running other people's bots
 
-**The library does not provide a secure sandbox.** A bot runs as an ordinary process with the
-permissions of the person who started the match. It can read files, use the network and attack the
-computer it runs on. Limits on time and memory do not change that.
+A ranked match runs behind the fence on Linux systems that support it. The protections are
+tested before use. The runner refuses a ranked match if any protection fails.
 
-- Running your own bot on your own computer is fine.
-- Before you run bots written by other people, put them in a container, a virtual machine or a
-  separate computer that holds nothing private.
-- Treat a game written by someone else in the same way. It is also code that runs on your computer.
+Behind a working fence, a bot must be unable to read the runner's memory, read files outside
+those it is shown, or use the network. A way round any of these protections in a ranked match
+is a vulnerability.
 
-A report that a bot can reach files or the network is therefore not a vulnerability in itself. A
-way for a bot to change a match result, or to see information that the rules hide from it, is one.
+An unranked match may run without the fence. A bot then runs as an ordinary process with the
+permissions of the person who started the match. It can read their files and the match seed,
+use the network and attack the computer. This is expected and is not a vulnerability in itself.
+
+A way for a bot to change a result against the rules or see what the active protections promise
+to hide is a vulnerability.
+
+A game is trusted code. It runs in the match process, outside the fence.
+
+Running your own bot on your own computer is fine. For bots written by strangers, use a container,
+a virtual machine or a separate computer that holds nothing private, even with the fence.
 
 ## Supported versions
 
