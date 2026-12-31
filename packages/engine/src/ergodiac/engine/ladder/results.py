@@ -121,7 +121,10 @@ def points(game: GameResult) -> dict[int, float]:
     """
     outcome = game.result.outcome
     if game.result.status != "completed" or outcome is None:
-        return dict.fromkeys(game.failed_starts, 0.0)
+        # Older files can contain failed starts for seats that had no player.
+        return dict.fromkeys(
+            (seat for seat in game.failed_starts if 0 <= seat < len(game.players)), 0.0
+        )
     ranks = outcome.ranks
     if ranks is None:
         sign = -1 if game.higher_score_wins else 1

@@ -1,21 +1,10 @@
 """Which game of a block comes next, worked out from the results so far (6.3 of the rules)."""
 
 from collections.abc import Sequence
-from typing import Literal
 
 from ergodiac.engine.ladder.results import GameResult
 
 __all__ = ["next_game"]
-
-type _Ending = Literal["done", "failed_start", "host_fault"]
-
-
-def _ending(game: GameResult) -> _Ending:
-    if game.failed_starts:
-        return "failed_start"
-    if game.result.status == "completed" or not game.host_failed:
-        return "done"
-    return "host_fault"
 
 
 def next_game(played: Sequence[GameResult], players: int, repeats: int) -> int | None:
@@ -31,11 +20,10 @@ def next_game(played: Sequence[GameResult], players: int, repeats: int) -> int |
     """
     if not played:
         return 0
+    # A late result from an older store cannot reopen a block ended by a failed start.
+    if any(game.failed_starts for game in played):
+        return None
     last = played[-1]
-    match _ending(last):
-        case "failed_start":
-            return None
-        case "host_fault" if sum(game.game == last.game for game in played) <= repeats:
-            return last.game
-        case _:
-            return last.game + 1 if last.game + 1 < players else None
+    if last.host_failed and sum(game.game == last.game for game in played) <= repeats:
+        return last.game
+    return last.game + 1 if last.game + 1 < players else None

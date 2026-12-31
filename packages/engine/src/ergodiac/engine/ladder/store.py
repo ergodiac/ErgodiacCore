@@ -12,8 +12,9 @@ from pathlib import Path
 from typing import Final, Self, cast, final
 
 from ergodiac.core.seeds import MasterSeed
-from ergodiac.engine.ladder.results import Entry, GameResult, Player, points
-from ergodiac.engine.ladder.rounds import block_seats
+from ergodiac.engine.ladder.progress import next_game
+from ergodiac.engine.ladder.results import Entry, GameResult, LadderRules, Player, points
+from ergodiac.engine.ladder.rounds import block_seats, should_pause
 
 __all__ = ["LadderError", "LadderStore"]
 
@@ -108,10 +109,11 @@ class LadderStore:
         _ = self._db.execute("BEGIN IMMEDIATE")
         try:
             yield
+            _ = self._db.execute("COMMIT")
         except BaseException:
-            _ = self._db.execute("ROLLBACK")
+            if self._db.in_transaction:
+                _ = self._db.execute("ROLLBACK")
             raise
-        _ = self._db.execute("COMMIT")
 
     def _one(self, query: str, *values: object) -> int:
         return cast("tuple[int]", self._db.execute(query, values).fetchone())[0]
@@ -136,13 +138,16 @@ class LadderStore:
             fresh: Whether its failed starts so far are forgotten, as after a new version.
         """
         with self._change():
-            last = self._one("SELECT coalesce(max(number), 0) FROM games")
-            _ = self._db.execute(
-                """INSERT INTO entries VALUES (?, ?, ?) ON CONFLICT (name) DO UPDATE SET
-                entry = excluded.entry,
-                fresh_after = iif(?, excluded.fresh_after, fresh_after)""",
-                (entry.name, entry.model_dump_json(), last, fresh),
-            )
+            self._put_entry(entry, fresh=fresh)
+
+    def _put_entry(self, entry: Entry, *, fresh: bool = False) -> None:
+        last = self._one("SELECT coalesce(max(number), 0) FROM games")
+        _ = self._db.execute(
+            """INSERT INTO entries VALUES (?, ?, ?) ON CONFLICT (name) DO UPDATE SET
+            entry = excluded.entry,
+            fresh_after = iif(?, excluded.fresh_after, fresh_after)""",
+            (entry.name, entry.model_dump_json(), last, fresh),
+        )
 
     def recent_starts(self, entry: Entry, most: int) -> list[bool]:
         """Return for the last results of a version whether the bot did not start.
@@ -203,38 +208,71 @@ class LadderStore:
         return {block: tuple(cast("list[str]", json.loads(seats))) for block, seats in found}
 
     def add(self, game: GameResult) -> None:
-        """Keep the result of a game.
+        """Keep the result of the next game in its block, using the default retry limit.
 
         Args:
             game: The game.
 
         Raises:
-            LadderError: If its block is unknown, it is not planned like this, or it has a result
-                already.
+            LadderError: If its block is unknown, it is not the next game as planned, a failed
+                start names a seat outside the table, or the game has a result already.
         """
+        with self._change():
+            self._insert_game(game, LadderRules().repeats)
+
+    def _add_with_pauses(  # pyright: ignore[reportUnusedFunction]  # reason: called by Ladder.add
+        self, game: GameResult, rules: LadderRules
+    ) -> tuple[str, ...]:
+        """Keep the game and any pauses that it causes in one transaction."""
+        paused: list[str] = []
+        with self._change():
+            self._insert_game(game, rules.repeats)
+            failed = {game.players[seat].entry for seat in game.failed_starts}
+            if failed:
+                most = max(rules.failed_in_a_row, rules.failed_of)
+                for entry in self.entries():
+                    if entry.name not in failed or entry.paused:
+                        continue
+                    if should_pause(self.recent_starts(entry, most), rules):
+                        self._put_entry(entry.model_copy(update={"paused": True}))
+                        paused.append(entry.name)
+        return tuple(paused)
+
+    def _insert_game(self, game: GameResult, repeats: int) -> None:
+        table = self.blocks(game.round).get(game.block)
+        if table is None:
+            message = f"block is unknown: round {game.round} has no block {game.block}"
+            raise LadderError(message)
+        seats = tuple(player.entry for player in game.players)
+        if game.game >= len(table) or seats != block_seats(table, game.game):
+            message = (
+                f"game {game.game} of block {game.block} is not planned for {', '.join(seats)}"
+            )
+            raise LadderError(message)
+        for seat in game.failed_starts:
+            if not 0 <= seat < len(table):
+                message = f"failed start at seat {seat} is outside the table of block {game.block}"
+                raise LadderError(message)
+
+        played = self.games(game.block)
+        before = [one for one in played if one.game == game.game]
+        if any(not one.host_failed for one in before):
+            message = f"game {game.game} of block {game.block} has a result already"
+            raise LadderError(message)
+        expected = next_game(played, len(table), repeats)
+        if expected is None:
+            message = f"block {game.block} is closed"
+            raise LadderError(message)
+        if game.game != expected:
+            message = (
+                f"game {game.game} of block {game.block} is not planned next: expected {expected}"
+            )
+            raise LadderError(message)
         try:
-            with self._change():
-                table = self.blocks(game.round).get(game.block)
-                if table is None:
-                    message = f"block is unknown: round {game.round} has no block {game.block}"
-                    raise LadderError(message)
-                seats = tuple(player.entry for player in game.players)
-                if game.game >= len(table) or seats != block_seats(table, game.game):
-                    message = (
-                        f"game {game.game} of block {game.block} is not planned "
-                        f"for {', '.join(seats)}"
-                    )
-                    raise LadderError(message)
-                before = [one for one in self.games(game.block) if one.game == game.game]
-                attempt = len(before)
-                # Only a fault of the computer lets a game be played again.
-                if not all(one.host_failed for one in before):
-                    message = f"game {game.game} of block {game.block} has a result already"
-                    raise LadderError(message)
-                _ = self._db.execute(
-                    "INSERT INTO games VALUES (NULL, ?, ?, ?, ?, ?)",
-                    (game.block, game.game, attempt, game.match_id, game.model_dump_json()),
-                )
+            _ = self._db.execute(
+                "INSERT INTO games VALUES (NULL, ?, ?, ?, ?, ?)",
+                (game.block, game.game, len(before), game.match_id, game.model_dump_json()),
+            )
         except sqlite3.IntegrityError as error:
             message = f"the match {game.match_id} has a result already"
             raise LadderError(message) from error
