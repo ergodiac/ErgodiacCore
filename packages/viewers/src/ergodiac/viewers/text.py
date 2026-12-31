@@ -34,6 +34,27 @@ _LONG: Final = 300
 _WIDE: Final = 90
 """Fields go on one line if they fit in this many characters."""
 
+_INVISIBLE: Final = frozenset("\u034f\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0")
+_VARIATION_RANGES: Final = (
+    (0xFE00, 0xFE0F),
+    (0x180B, 0x180D),
+    (0x180F, 0x180F),
+    (0xE0100, 0xE01EF),
+)
+
+
+def _variation(code: int) -> bool:
+    return any(start <= code <= end for start, end in _VARIATION_RANGES)
+
+
+def _visible(char: str) -> bool:
+    return (
+        char.isprintable()
+        and not char.isspace()
+        and char not in _INVISIBLE
+        and not _variation(ord(char))
+    )
+
 
 def clean(text: str) -> str:
     r"""Make text from a stranger safe to print on a terminal.
@@ -43,17 +64,17 @@ def clean(text: str) -> str:
 
     Returns:
         One line, in which every character that cannot be seen is written as an escape such as
-        `\u001b`. This covers control characters, line breaks and changes of the writing direction.
+        `\u001b`. Selectors stay after visible characters, as in emoji; elsewhere they are escaped.
     """
-    if text.isprintable():
-        return text
     return "".join(
         char
         if char.isprintable()
+        and char not in _INVISIBLE
+        and (not _variation(ord(char)) or (index > 0 and _visible(text[index - 1])))
         else f"\\u{ord(char):04x}"
         if ord(char) <= 0xFFFF  # noqa: PLR2004  # reason: the largest code with four digits
         else f"\\U{ord(char):08x}"
-        for char in text
+        for index, char in enumerate(text)
     )
 
 
