@@ -1,8 +1,16 @@
 # Running a match
 
 One call plays a match between bots and writes its replay. Start in the folder `bots` from
-[Your first bot](your-first-bot.md), with the environment switched on. Save
-[`examples/take_stones.py`](../examples/take_stones.py) beside your program. Make two bots there:
+[Your first bot](your-first-bot.md), with the environment switched on. Copy
+[`examples/take_stones.py`](../examples/take_stones.py) from the folder you downloaded. If you
+installed from PyPI, save the linked file as `take_stones.py`.
+
+| System | Command |
+|---|---|
+| Windows | `copy ErgodiacCore-main\examples\take_stones.py take_stones.py` |
+| macOS, Linux | `cp ErgodiacCore-main/examples/take_stones.py .` |
+
+Make two bots in a subfolder:
 
 ```sh
 mkdir bots
@@ -10,9 +18,11 @@ ergodiac new bots/ada --game take_stones
 ergodiac new bots/grace --game take_stones
 ```
 
-Each folder now has a `bot.py` that uses `ergodiac.sdk`. Before running the program, follow the SDK
-installation steps in [Packages for the bots](#packages-for-the-bots). A bot that uses only the
-standard library can run without the `packages` folder.
+Each folder has a `bot.py` that uses `ergodiac.sdk`. Behind the fence, these bots need the
+`packages` folder set up as in [Packages for the bots](#packages-for-the-bots). Without it,
+the program prints `No result` and says the bots ended with code 1.
+
+Save this as `run_match_example.py` and run it with `python run_match_example.py`.
 
 ```python
 from pathlib import Path
@@ -30,7 +40,9 @@ request = MatchRequest(
         BotEntry(name="Grace", folder=Path("bots/grace")),
     ),
 )
-report = run_match(request, connect(TakeStones, {"stones": 21}), Path("match.jsonl"))
+game = connect(TakeStones, {"stones": 21})
+replay = Path("match.jsonl")
+report = run_match(request, game, replay)
 
 if report.result.outcome is None:
     print("No result:", report.result.notes)
@@ -40,6 +52,8 @@ else:
 
 Each bot has a folder of its own, and is started with `python bot.py` from inside it. Another `command`
 can be given in `BotEntry`. The first bot is player 0.
+
+Choose a new replay filename for each match. An existing replay raises `FileExistsError`.
 
 The call takes as long as the match does. It is an ordinary function, and also works in a notebook.
 
@@ -145,7 +159,8 @@ Python, and could change the folder. A bot that works there may therefore lack a
 
 ## Matches side by side
 
-Run each match in a process of its own, and give each one other cores:
+On Linux, run each match in a process of its own and give each one different cores. Use
+`request`, `game` and `replay` as in the first program, with a fresh game and replay path each time.
 
 ```python
 from ergodiac.engine.supervisor import Fence
@@ -158,8 +173,8 @@ get a core of their own.
 
 ## Helping an author
 
-`author_files=Path("logs")` keeps what each bot was sent, and what it wrote to standard error, in a folder
-that exists. It never replaces the files of an earlier match, so use a new folder each time. Give each author
+Pass `author_files=Path("logs")` to `run_match` to keep each bot's requests and standard error.
+Create a new log folder for each match. Earlier log files raise `FileExistsError`. Give each author
 only the files of their own bot: `bot0` belongs to player 0. They can repeat the match for their bot alone:
 
 ```sh
@@ -169,8 +184,9 @@ python bot.py < bot0.jsonl
 If the bot uses `ergodiac.sdk`, `python -m ergodiac.sdk bot.py bot0.jsonl` does the same without a time limit. The
 keyboard is then free for `breakpoint()`.
 
-If the match offered packages, they need the same versions, and `PYTHONPATH=packages` in front of the
-command, or an environment that has them.
+If the match offered packages, use the same versions. On macOS or Linux, put `PYTHONPATH=packages`
+in front of the command. In Windows Command Prompt, run `set PYTHONPATH=packages` on its own line
+first. You can also use an environment that has the packages.
 
 ## Look at a replay
 
@@ -188,6 +204,11 @@ state in every step. It works for every game, and for a match that is still runn
 `play_again` plays the match again from the replay, without the bots, and compares every step.
 
 ```python
+from pathlib import Path
+
+from take_stones import TakeStones
+
+from ergodiac.core.local import connect
 from ergodiac.core.replay_file import read_replay
 from ergodiac.engine.match import play_again
 

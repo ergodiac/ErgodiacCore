@@ -103,6 +103,9 @@ variables or class attributes. Many matches can run side by side in one process.
 
 ## What the library gives you
 
+Import `NoConfig`, `hidden`, `Action`, `decimal`, `one_of`, `list_of` and `allow_any` from
+`ergodiac.core.env`.
+
 | Name | What it is |
 |---|---|
 | `self.config` | The settings of this match |
@@ -386,6 +389,15 @@ an illegal one. `Reply(seat=0, forfeit=True)` tries a forfeit, and `host.stop()`
 and returns the result. A mistake in your game raises `GameError`, which names the method and keeps
 the original error.
 
+## Play it
+
+If your game class is `Dice` in `dice.py`, run these commands from the folder that holds the file:
+
+```sh
+ergodiac new dicebot --game dice.py:Dice
+ergodiac match dice.py:Dice dicebot
+```
+
 ## Test it
 
 `new_game` makes a game that a test can take apart. Set up the position that you want, call the
@@ -401,6 +413,14 @@ def test_taking_the_last_stone_wins():
     game.stones, game.turn = 2, 1
     game.apply(Turn(actions={1: {"kind": "take", "count": 2}}))
     assert game.outcome().scores == (0, 1)
+```
+
+Save the test as `test_take_stones.py` and import `TakeStones` and `TakeStonesConfig` from
+`take_stones`. Install pytest and run the test:
+
+```sh
+uv pip install pytest
+python -m pytest test_take_stones.py
 ```
 
 The same `seed=` always gives the same match, and it is 0 unless you give another. Nothing checks the
