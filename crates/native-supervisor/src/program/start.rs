@@ -75,7 +75,8 @@ fn check_sigchld() -> io::Result<()> {
         // The kernel would reap the leader and could release its process group number
         // before we can safely signal the children in that group.
         return Err(io::Error::other(
-            "cannot start the program while SIGCHLD is ignored",
+            "the program that runs the match ignores SIGCHLD, so the end of a bot cannot be followed. \
+             Restore the default action before the match.",
         ));
     }
     Ok(())

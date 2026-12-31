@@ -36,13 +36,13 @@ def test_a_fenced_bot_exits_with_a_late_inheritable_file(tmp_path):
             assert os.get_inheritable(file.fileno())
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="uses a Linux process handle")
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no SIGCHLD")
 def test_ignored_sigchld_leaves_no_bot_child():
     # Both bot processes have their own time limit in case the test runner is killed.
     bot_code = """
-import os, signal
+import os, signal, sys
 signal.alarm(12)
-child = os.fork()
+child = os.fork() if sys.platform == "linux" else None
 if child == 0:
     signal.alarm(12)
     while True:
@@ -74,25 +74,26 @@ def next_fact(bot):
 try:
     [bot] = supervisor.start()
     found = next_fact(bot)
-    if found.kind == "not_started":
-        assert supervisor.report["implementation"] == "rust"
-        assert not found.by_bot and "SIGCHLD is ignored" in found.detail, found
-    else:
-        assert found.kind == "reply", found
+    if found.kind == "reply" and sys.platform == "linux":
         child_fd = os.pidfd_open(int(found.line))
         child = select.poll()
         child.register(child_fd, select.POLLIN)
         try:
             bot.send(b"end\n", asks=True)
             found = next_fact(bot)
-            assert child.poll(1000), f"the bot left a running child after {found}"
-            assert found.kind == "exited", found
+            child.poll(1000)
         finally:
             with suppress(ProcessLookupError):
                 signal.pidfd_send_signal(child_fd, signal.SIGKILL)
             gone = child.poll(1000)
             os.close(child_fd)
             assert gone, "could not clean up the test child"
+    assert (found.kind, found.by_bot, found.detail) == (
+        "not_started",
+        False,
+        "the program that runs the match ignores SIGCHLD, so the end of a bot cannot be followed. "
+        "Restore the default action before the match.",
+    ), found
     assert signal.getsignal(signal.SIGCHLD) == signal.SIG_IGN
 finally:
     supervisor.stop(0)
