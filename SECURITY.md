@@ -20,9 +20,9 @@ publish it, or agree a different date with us. We will credit you if you wish.
 ## Running other people's bots
 
 A ranked match runs behind the fence, on Linux systems that have what the fence needs (see
-[Running a match](docs/running-a-match.md)). Ergodiac tries the protections before a ranked match and
-refuses it if one fails. A ranked ladder tries them before its first game and again every 30 minutes,
-so keep the system as it is while a ladder runs.
+[Running a match](docs/running-a-match.md)). Ergodiac tries the protections before the first ranked
+match of a process, and refuses to play if one fails. A ranked ladder tries them before its first game
+and again every 30 minutes. So keep the system as it is while matches or a ladder run.
 
 Behind a working fence, a bot must be unable to read the runner's memory, read files outside those it
 is shown, or use the network. A way round any of these protections in a ranked match is a
