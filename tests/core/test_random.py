@@ -66,6 +66,15 @@ def test_draws_match_the_vectors(vector):
     assert [stream.random() for _ in expected] == expected
 
 
+def test_a_long_stream_goes_on_block_by_block():
+    seed = GameSeed("0" * 64)
+    stream = Rng(seed).stream("deck")
+    for number in range(40):
+        words = chacha_block(seed.stream_key("deck"), (number, 0, 0, 0), 12)
+        draws = struct.unpack("<8Q", struct.pack("<16I", *words))
+        assert [stream.random() for _ in draws] == [(draw >> 11) * 2**-53 for draw in draws]
+
+
 @pytest.mark.parametrize("vector", VECTORS["matches"], ids=lambda vector: vector["stream"])
 def test_operations_match_the_vectors(vector):
     rng = Rng(GameSeed(vector["game_seed"]))
@@ -131,6 +140,7 @@ def test_the_record_of_a_shuffle_holds_positions_not_items():
     [
         lambda stream: stream.shuffle((1, 2, 3)),
         lambda stream: stream.randint(0.5, 3.2),
+        lambda stream: stream.randint(0, 3.0),
         lambda stream: stream.sample([1, 2], k=True),
         lambda stream: stream.sample([1, 2], 1.0),
     ],
@@ -171,6 +181,9 @@ def test_the_record_keeps_the_order_of_calls_across_streams():
         lambda stream: stream.randint(1, 2**53),
         lambda stream: stream.randint(-(2**53), -1),
         lambda stream: stream.randint(-1, 2**53 - 1),
+        lambda stream: stream.randint(-2, 2**53 - 1),
+        lambda stream: stream.randint(9, 2**53 + 1),
+        lambda stream: stream.randint(-(2**53) - 1, -9),
         lambda stream: stream.choice([]),
         lambda stream: stream.sample([1, 2], 3),
         lambda stream: stream.sample([1, 2], -1),
@@ -207,6 +220,8 @@ def test_a_wrong_seat_is_refused(seat):
 def test_an_unknown_algorithm_is_refused():
     with pytest.raises(ValueError, match="unknown random algorithm: pcg64 1"):
         Rng(GameSeed("0" * 64, algorithm="pcg64"))
+    with pytest.raises(ValueError, match="unknown random algorithm: chacha12 0"):
+        Rng(GameSeed("0" * 64, algorithm_version=0))
 
 
 def test_secrets_do_not_appear_when_printed():
