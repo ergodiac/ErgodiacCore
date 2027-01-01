@@ -215,7 +215,8 @@ class LadderStore:
 
         Raises:
             LadderError: If its block is unknown, it is not the next game as planned, a failed
-                start names a seat outside the table, or the game has a result already.
+                start names a seat outside the table, the scores do not fit the players, or the
+                game has a result already.
         """
         with self._change():
             self._insert_game(game, LadderRules().repeats)
@@ -253,6 +254,12 @@ class LadderStore:
             if not 0 <= seat < len(table):
                 message = f"failed start at seat {seat} is outside the table of block {game.block}"
                 raise LadderError(message)
+        outcome = game.result.outcome
+        if outcome is not None and len(outcome.scores) != len(table):
+            message = (
+                f"{len(outcome.scores)} scores do not fit the {len(table)} players of the game"
+            )
+            raise LadderError(message)
 
         played = self.games(game.block)
         before = [one for one in played if one.game == game.game]
