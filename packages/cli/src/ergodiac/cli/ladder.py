@@ -44,6 +44,7 @@ _BARE = (
     "https://github.com/ergodiac/ErgodiacCore/blob/main/docs/running-a-ladder.md"
 )
 _FENCE_SECONDS = 30 * 60
+_BOT_WAIT_SECONDS = 60
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
@@ -133,6 +134,40 @@ def _show_play_notice(folder: LadderFolder) -> None:
         print(_BARE, file=sys.stderr, flush=True)
 
 
+def _plan(
+    ladder: Ladder,
+    folder: LadderFolder,
+    end: int | None,
+    sitting_out: set[str],
+    *,
+    starting: bool,
+    deadline: float | None,
+) -> tuple[NextGame | None, float | None]:
+    players = folder.settings.players
+    while True:
+        for news in folder.refresh(ladder.store, starting=starting, omit=sitting_out):
+            print(printable(news))
+        if ladder.open_game() is None and ladder.store.last_round() == end:
+            return None, None
+        if planned := ladder.next():
+            return planned, deadline
+        if starting or not folder.can_wait(ladder.store):
+            break
+        if deadline is None:
+            print(
+                f"Waiting for {players} bots of different authors that are ready to play.",
+                flush=True,
+            )
+            deadline = time.monotonic() + _BOT_WAIT_SECONDS
+        left = deadline - time.monotonic()
+        if left <= 0:
+            break
+        time.sleep(min(1, left))
+        sitting_out.clear()
+    message = f"a table needs {players} bots of different authors that are not paused"
+    raise Problem(message)
+
+
 def _play(ladder: Ladder, folder: LadderFolder, about: Description, rounds: int | None) -> None:
     """Play until the user stops it, or until so many rounds are over."""
     _show_play_notice(folder)
@@ -143,19 +178,16 @@ def _play(ladder: Ladder, folder: LadderFolder, about: Description, rounds: int 
     changed: set[str] = set()
     sitting_out: set[str] = set()
     fence_until: float | None = None
+    deadline: float | None = None
+    starting = True
     try:
         while True:
-            for news in folder.refresh(ladder.store, omit=sitting_out):
-                print(printable(news))
-            if ladder.open_game() is None and ladder.store.last_round() == end:
-                break
-            planned = ladder.next()
+            planned, deadline = _plan(
+                ladder, folder, end, sitting_out, starting=starting, deadline=deadline
+            )
             if planned is None:
-                message = (
-                    f"a table needs {folder.settings.players} bots of different authors "
-                    "that are not paused"
-                )
-                raise Problem(message)
+                break
+            starting = False
             if folder.settings.ranked and (fence_until is None or time.monotonic() >= fence_until):
                 fence_until = time.monotonic() + _FENCE_SECONDS if _fence_holds() else None
             try:
@@ -170,6 +202,7 @@ def _play(ladder: Ladder, folder: LadderFolder, about: Description, rounds: int 
             if game.result.status != "completed":
                 fence_until = None
             paused = ladder.add(game)
+            deadline = None
             changed.clear()
             sitting_out.clear()
             print(_line(game))

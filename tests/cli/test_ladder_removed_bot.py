@@ -2,6 +2,7 @@
 
 import io
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -15,7 +16,7 @@ from ergodiac.cli import ladder, ladder_folder, ladder_game, main
 from ergodiac.cli.files import is_file
 from ergodiac.cli.ladder_folder import LadderFolder
 from ergodiac.cli.ladder_game import BotGoneError
-from ergodiac.core.bots import bot_hash
+from ergodiac.core.bots import BotFilesError, bot_files, bot_hash
 from ergodiac.engine import run
 from ergodiac.engine.ladder import LadderStore
 from ergodiac.engine.supervisor import make_supervisor
@@ -276,3 +277,143 @@ def test_a_repeatedly_changing_bot_sits_out_until_another_game_can_play(place, m
         games = store.games()
         assert len({(game.block, game.game) for game in games}) == len(games)
         assert len(list((place / "games").iterdir())) == len(games)
+
+
+def _after_game(monkeypatch, change):
+    play = ladder_game.play_apart
+    games = []
+
+    def finish(task, seconds):
+        replay, result = play(task, seconds)
+        games.append(result)
+        change(len(games))
+        return replay, result
+
+    monkeypatch.setattr(ladder, "play_apart", finish)
+    return games
+
+
+def test_slow_removal_does_not_stop_a_running_ladder(place, monkeypatch, capsys):
+    bot = place / "bots" / "a"
+    removed = []
+
+    def change(game):
+        if game == 1:
+            (bot / "bot.py").unlink()
+        elif game == 3:
+            shutil.rmtree(bot)
+            removed.append(bot)
+
+    _after_game(monkeypatch, change)
+    assert main(["ladder", str(place), "--rounds", "3"]) == 0
+    assert removed == [bot]
+    assert capsys.readouterr().out.count("has no bot.py") == 1
+
+
+def test_a_new_bot_can_get_bot_py_last(place, monkeypatch, capsys):
+    bot = place / "bots" / "d"
+
+    def change(game):
+        if game == 1:
+            bot.mkdir()
+        elif game == 3:
+            shutil.copyfile(place / "bots" / "b" / "bot.py", bot / "bot.py")
+
+    _after_game(monkeypatch, change)
+    assert main(["ladder", str(place), "--rounds", "3"]) == 0
+    out = capsys.readouterr().out
+    assert out.count("has no bot.py") == 1
+    assert "d: new" in out
+
+
+def _take_every_bot_away(place, monkeypatch):
+    hold = place / "hold"
+    hold.mkdir()
+
+    def change(game):
+        if game == 1:
+            for bot in (place / "bots").iterdir():
+                bot.rename(hold / bot.name)
+
+    games = _after_game(monkeypatch, change)
+    return hold, games
+
+
+def test_waits_for_all_bots_to_return(place, monkeypatch, capsys):
+    hold, games = _take_every_bot_away(place, monkeypatch)
+    sleeps = []
+
+    def returned(seconds):
+        sleeps.append(seconds)
+        for bot in hold.iterdir():
+            bot.rename(place / "bots" / bot.name)
+
+    monkeypatch.setattr(ladder, "time", SimpleNamespace(monotonic=lambda: 0, sleep=returned))
+    assert main(["ladder", str(place), "--rounds", "2"]) == 0
+    assert sleeps == [1]
+    assert len(games) == 4
+    assert all(game.status == "completed" for game in games)
+    assert capsys.readouterr().out.count("Waiting for") == 1
+
+
+def test_wait_ends_when_the_bots_stay_away(place, monkeypatch, capsys):
+    _take_every_bot_away(place, monkeypatch)
+    sleeps = []
+    monkeypatch.setattr(ladder, "_BOT_WAIT_SECONDS", 2, raising=False)
+    monkeypatch.setattr(
+        ladder, "time", SimpleNamespace(monotonic=lambda: sum(sleeps), sleep=sleeps.append)
+    )
+    assert main(["ladder", str(place), "--rounds", "2"]) == 2
+    out, err = capsys.readouterr()
+    assert sleeps == [1, 1]
+    assert out.count("Waiting for") == 1
+    assert "a table needs 2 bots" in err
+
+
+def test_a_pause_does_not_start_a_wait(place, monkeypatch, capsys):
+    shutil.rmtree(place / "bots" / "c")
+    (place / "bots" / "a" / "bot.py").write_text("raise SystemExit(1)\n")
+    with (place / "ladder.toml").open("a") as config:
+        config.write("[rules]\nfailed_in_a_row = 1\n")
+    monkeypatch.setattr(ladder, "time", SimpleNamespace(sleep=lambda _: pytest.fail("waited")))
+    assert main(["ladder", str(place), "--rounds", "2"]) == 2
+    out, err = capsys.readouterr()
+    assert "a is paused" in out
+    assert "Waiting for" not in out
+    assert "a table needs 2 bots" in err
+
+
+@pytest.mark.parametrize("failure", [BotFilesError, PermissionError])
+def test_an_unusable_bot_can_return_while_other_bots_play(place, monkeypatch, capsys, failure):
+    bot = place / "bots" / "a"
+    unfinished = bot / ".unfinished"
+
+    def read(folder):
+        if folder == bot and unfinished.exists():
+            message = "this bot has an unusable file"
+            raise failure(message)
+        return bot_files(folder)
+
+    def change(game):
+        if game == 1:
+            unfinished.touch()
+        elif game == 3:
+            unfinished.unlink()
+
+    monkeypatch.setattr(ladder_folder, "bot_files", read)
+    _after_game(monkeypatch, change)
+    assert main(["ladder", str(place), "--rounds", "3"]) == 0
+    out = capsys.readouterr().out
+    assert out.count("this bot has an unusable file") == 1
+    assert "a: back" in out
+
+
+def test_ctrl_c_stops_waiting_for_bots(place, monkeypatch, capsys):
+    _take_every_bot_away(place, monkeypatch)
+    monkeypatch.setattr(
+        ladder,
+        "time",
+        SimpleNamespace(monotonic=lambda: 0, sleep=lambda _: signal.raise_signal(signal.SIGINT)),
+    )
+    assert main(["ladder", str(place), "--rounds", "2"]) == 130
+    assert "Waiting for" in capsys.readouterr().out
