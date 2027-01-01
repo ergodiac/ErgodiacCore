@@ -73,6 +73,29 @@ jobs:
           found=$(uv version --short --package ergodiac)
           echo "typed: $VERSION, found: $found"
           test "$found" = "$VERSION"
+      - name: Check that the version is free on PyPI
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          failed=0
+          for package in ergodiac-core ergodiac-sdk ergodiac-native \
+              ergodiac-engine ergodiac-games-kaboom ergodiac-viewers ergodiac; do
+            status=$(curl --disable --silent --show-error --output /dev/null \
+              --write-out '%{http_code}' --max-time 10 --retry 2 --retry-max-time 25 \
+              "https://pypi.org/pypi/$package/$VERSION/json") || status='no response'
+            case "$status" in
+              404) ;;
+              200)
+                echo "$package $VERSION already exists on PyPI." >&2
+                failed=1
+                ;;
+              *)
+                echo "PyPI could not be asked about $package $VERSION ($status). Nothing was published." >&2
+                failed=1
+                ;;
+            esac
+          done
+          exit "$failed"
       - name: Build the wheels, and test them in clean environments
         run: uv run --no-project scripts/check_wheels.py --no-native --out dist
       - name: Build the source archives
