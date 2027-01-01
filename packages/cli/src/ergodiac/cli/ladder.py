@@ -144,14 +144,18 @@ def _plan(
     deadline: float | None,
 ) -> tuple[NextGame | None, float | None]:
     players = folder.settings.players
+    unavailable: set[str] = set()
     while True:
-        for news in folder.refresh(ladder.store, starting=starting, omit=sitting_out):
-            print(printable(news))
+        if not starting:
+            for news in folder.refresh(
+                ladder.store, starting=False, omit=sitting_out, unavailable=unavailable
+            ):
+                print(printable(news))
         if ladder.open_game() is None and ladder.store.last_round() == end:
             return None, None
         if planned := ladder.next():
             return planned, deadline
-        if starting or not folder.can_wait(ladder.store):
+        if starting or not folder.can_wait(ladder.store, unavailable):
             break
         if deadline is None:
             print(
@@ -171,9 +175,6 @@ def _plan(
 def _play(ladder: Ladder, folder: LadderFolder, about: Description, rounds: int | None) -> None:
     """Play until the user stops it, or until so many rounds are over."""
     _show_play_notice(folder)
-    end = None if rounds is None else ladder.store.last_round() + rounds
-    if end is not None and ladder.open_game() is not None:
-        end -= 1  # The round that was interrupted is the first one.
     broken = 0
     changed: set[str] = set()
     sitting_out: set[str] = set()
@@ -181,6 +182,11 @@ def _play(ladder: Ladder, folder: LadderFolder, about: Description, rounds: int 
     deadline: float | None = None
     starting = True
     try:
+        for news in folder.refresh(ladder.store):
+            print(printable(news))
+        end = None if rounds is None else ladder.store.last_round() + rounds
+        if end is not None and ladder.open_game() is not None:
+            end -= 1  # Count the interrupted round after checking which bots are back.
         while True:
             planned, deadline = _plan(
                 ladder, folder, end, sitting_out, starting=starting, deadline=deadline
@@ -198,6 +204,7 @@ def _play(ladder: Ladder, folder: LadderFolder, about: Description, rounds: int 
                 # Try a returned bot once. If it changes again, give the others a turn.
                 sitting_out.update(changed & error.bots)
                 changed.update(error.bots)
+                _show_bot_changes(folder, error)
                 continue
             if game.result.status != "completed":
                 fence_until = None
@@ -215,6 +222,13 @@ def _play(ladder: Ladder, folder: LadderFolder, about: Description, rounds: int 
                 raise Problem(message)
     finally:
         _show(ladder, as_json=False)
+
+
+def _show_bot_changes(folder: LadderFolder, error: BotGoneError) -> None:
+    if error.reason is not None:
+        for name in sorted(error.bots):
+            if notice := folder.sit_out(name, error.reason):
+                print(printable(notice))
 
 
 def _play_one(

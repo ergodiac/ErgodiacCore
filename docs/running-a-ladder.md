@@ -75,7 +75,8 @@ again with a new version, or after `ergodiac ladder myladder --resume ada`.
 
 While the ladder runs, a folder without `bot.py`, or one that cannot be used, only makes that bot sit out.
 The ladder says why. If too few bots are left for a table, it waits up to a minute for the others to come
-back, and then stops. Start it again when they are there: it goes on where it stopped.
+back, and then stops. If bots are missing because they are paused, the ladder stops at once. Start it again
+when they are there: it goes on where it stopped.
 
 ## The settings
 

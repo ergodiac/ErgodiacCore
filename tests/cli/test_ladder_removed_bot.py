@@ -1,8 +1,8 @@
 """A bot can leave while the ladder reads its folder."""
 
 import io
+import os
 import shutil
-import signal
 import subprocess
 import sys
 import time
@@ -16,9 +16,11 @@ from ergodiac.cli import ladder, ladder_folder, ladder_game, main
 from ergodiac.cli.files import is_file
 from ergodiac.cli.ladder_folder import LadderFolder
 from ergodiac.cli.ladder_game import BotGoneError
+from ergodiac.cli.problem import Problem
 from ergodiac.core.bots import BotFilesError, bot_files, bot_hash
 from ergodiac.engine import run
 from ergodiac.engine.ladder import LadderStore
+from ergodiac.engine.match import play_match
 from ergodiac.engine.supervisor import make_supervisor
 
 
@@ -410,10 +412,133 @@ def test_an_unusable_bot_can_return_while_other_bots_play(place, monkeypatch, ca
 
 def test_ctrl_c_stops_waiting_for_bots(place, monkeypatch, capsys):
     _take_every_bot_away(place, monkeypatch)
-    monkeypatch.setattr(
-        ladder,
-        "time",
-        SimpleNamespace(monotonic=lambda: 0, sleep=lambda _: signal.raise_signal(signal.SIGINT)),
-    )
+
+    def interrupted(_seconds):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(ladder, "time", SimpleNamespace(monotonic=lambda: 0, sleep=interrupted))
     assert main(["ladder", str(place), "--rounds", "2"]) == 130
     assert "Waiting for" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("failure", [BotFilesError, PermissionError])
+def test_a_read_error_in_the_game_process_names_only_its_bot(place, monkeypatch, failure):
+    task = _task(place)
+    _use_game_process_in_place(monkeypatch)
+
+    def read(folder):
+        if folder == place / "bots" / "b":
+            message = "the organiser changed a bot file"
+            raise failure(message)
+        return bot_files(folder)
+
+    monkeypatch.setattr(run, "bot_files", read)
+    with pytest.raises(BotGoneError) as error:
+        ladder_game.play_apart(task, 120)
+    assert error.value.bots == {"b"}
+    assert not task.folder.exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="creating a symlink may need privileges")
+def test_a_bot_py_link_to_itself_only_makes_that_bot_sit_out(place, monkeypatch, capsys):
+    file = place / "bots" / "a" / "bot.py"
+    source = file.read_text()
+
+    def change(game):
+        if game == 1:
+            file.unlink()
+            file.symlink_to("bot.py")
+        elif game == 3:
+            file.unlink()
+            file.write_text(source)
+
+    _after_game(monkeypatch, change)
+    assert main(["ladder", str(place), "--rounds", "3"]) == 0
+    out = capsys.readouterr().out
+    assert "a: sitting out" in out
+    assert "a: back" in out
+
+
+def test_the_whole_bots_folder_can_go_away_and_back(place, monkeypatch, capsys):
+    bots = place / "bots"
+    hold = place / "hold"
+
+    def change(game):
+        if game == 1:
+            bots.rename(hold)
+
+    def returned(_seconds):
+        hold.rename(bots)
+
+    _after_game(monkeypatch, change)
+    monkeypatch.setattr(ladder, "time", SimpleNamespace(monotonic=lambda: 0, sleep=returned))
+    assert main(["ladder", str(place), "--rounds", "2"]) == 0
+    assert "Waiting for" in capsys.readouterr().out
+
+
+def test_touching_a_bot_does_not_hide_the_other_bots_failed_start(place, monkeypatch):
+    task = _task(place)
+    _use_game_process_in_place(monkeypatch)
+    (place / "bots" / "b" / "bot.py").write_text("raise SystemExit(1)\n")
+    touched = place / "bots" / "a" / "bot.py"
+
+    def after(*args, **kwargs):
+        report = play_match(*args, **kwargs)
+        times = touched.stat()
+        os.utime(touched, ns=(times.st_atime_ns, times.st_mtime_ns + 1_000_000_000))
+        return report
+
+    monkeypatch.setattr(run, "play_match", after)
+    replay, result = ladder_game.play_apart(task, 120)
+    assert replay is not None
+    assert result.status == "void"
+    assert [fault.seat for fault in result.faults] == [1]
+    assert result.faults[0].step is None
+
+
+def test_round_limit_counts_an_interrupted_round_when_a_gone_bot_is_back(place, monkeypatch):
+    play = ladder_game.play_apart
+
+    def interrupt(task, seconds):
+        if list((place / "games").glob("*/replay.jsonl.gz")):
+            raise KeyboardInterrupt
+        return play(task, seconds)
+
+    monkeypatch.setattr(ladder, "play_apart", interrupt)
+    assert main(["ladder", str(place), "--rounds", "1"]) == 130
+    with LadderStore(place / "ladder.sqlite", "take_stones", 2) as store:
+        [game] = store.games()
+        [entry] = [entry for entry in store.entries() if entry.name == game.players[0].entry]
+        store.put_entry(entry.model_copy(update={"gone": True}))
+    monkeypatch.setattr(ladder, "play_apart", play)
+    assert main(["ladder", str(place), "--rounds", "1"]) == 0
+    with LadderStore(place / "ladder.sqlite", "take_stones", 2) as store:
+        assert store.last_round() == 1
+        assert len(store.games()) == 2
+
+
+def test_an_old_reason_is_reported_again_after_the_bot_was_usable(place):
+    folder = LadderFolder(place)
+    invalid = place / "bots" / "a" / "random.py"
+    with LadderStore(folder.database, "take_stones", 2) as store:
+        folder.refresh(store)
+        for _ in range(2):
+            invalid.touch()
+            news = folder.refresh(store, starting=False)
+            assert sum("hides Python's own module random" in line for line in news) == 1
+            assert folder.refresh(store, starting=False) == []
+            invalid.unlink()
+            assert folder.refresh(store, starting=False) == ["a: back"]
+
+
+def test_a_ranked_copy_write_error_is_still_fatal(place, monkeypatch):
+    task = _task(place, ranked=True)
+    _use_game_process_in_place(monkeypatch)
+
+    def denied(_source, target):
+        message = "cannot write the copy"
+        raise PermissionError(13, message, target)
+
+    monkeypatch.setattr(shutil, "copy", denied)
+    with pytest.raises(Problem):
+        ladder_game.play_apart(task, 120)
