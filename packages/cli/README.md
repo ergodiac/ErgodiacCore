@@ -11,6 +11,8 @@ ergodiac replay matches/0001                # what happened, step by step
 ergodiac check mygame.py:MyGame             # look for mistakes in a game of your own
 ```
 
+`ergodiac check` needs one more package: `pip install "ergodiac-engine[check]"`.
+
 New here? Read [Your first bot](https://github.com/ergodiac/ErgodiacCore/blob/main/docs/your-first-bot.md).
 
 A bot is a folder with a `bot.py`, or one `.py` file. A game is a name, or a place such as

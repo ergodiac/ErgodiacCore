@@ -21,6 +21,8 @@ classifiers = [
 ]
 dependencies = [
     "pydantic>=2.12",
+    # The first version with ready files for Python 3.15.
+    "pydantic>=2.14; python_version >= '3.15'",
 ]
 
 [project.urls]
