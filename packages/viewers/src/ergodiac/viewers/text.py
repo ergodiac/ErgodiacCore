@@ -5,6 +5,7 @@ those that move the cursor, so every line goes through `clean`.
 """
 
 import json
+import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from itertools import chain
@@ -34,26 +35,18 @@ _LONG: Final = 300
 _WIDE: Final = 90
 """Fields go on one line if they fit in this many characters."""
 
-_INVISIBLE: Final = frozenset("\u034f\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0")
-_VARIATION_RANGES: Final = (
-    (0xFE00, 0xFE0F),
-    (0x180B, 0x180D),
-    (0x180F, 0x180F),
-    (0xE0100, 0xE01EF),
-)
+_INVISIBLE: Final = "\u034f\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0"
+"""Characters that Python calls printable, although they show nothing."""
+
+_SELECTORS: Final = "\ufe00-\ufe0f\u180b-\u180d\u180f\U000e0100-\U000e01ef"
+"""They choose the form of the character before them, as in many emoji."""
+
+_EMPTY: Final = re.compile(f"[{_INVISIBLE}]|(?<![^\\s{_INVISIBLE}{_SELECTORS}])[{_SELECTORS}]")
+"""What shows nothing: such a character, or a selector without a character before it."""
 
 
-def _variation(code: int) -> bool:
-    return any(start <= code <= end for start, end in _VARIATION_RANGES)
-
-
-def _visible(char: str) -> bool:
-    return (
-        char.isprintable()
-        and not char.isspace()
-        and char not in _INVISIBLE
-        and not _variation(ord(char))
-    )
+def _escape(char: str) -> str:
+    return f"\\u{ord(char):04x}" if ord(char) <= 0xFFFF else f"\\U{ord(char):08x}"  # noqa: PLR2004  # reason: the largest code with four digits
 
 
 def clean(text: str) -> str:
@@ -67,18 +60,10 @@ def clean(text: str) -> str:
         `\u001b`. This covers control characters, line breaks and changes of the writing direction.
         A variation selector stays if it follows a character that can be seen, as in many emoji.
     """
-    if text.isascii() and text.isprintable():
+    text = _EMPTY.sub(lambda found: _escape(found[0]), text)
+    if text.isprintable():
         return text
-    return "".join(
-        char
-        if char.isprintable()
-        and char not in _INVISIBLE
-        and (not _variation(ord(char)) or (index > 0 and _visible(text[index - 1])))
-        else f"\\u{ord(char):04x}"
-        if ord(char) <= 0xFFFF  # noqa: PLR2004  # reason: the largest code with four digits
-        else f"\\U{ord(char):08x}"
-        for index, char in enumerate(text)
-    )
+    return "".join(char if char.isprintable() else _escape(char) for char in text)
 
 
 def _players(seats: Sequence[Seat]) -> str:
