@@ -514,6 +514,9 @@ class Fence:
                     and runner.isdigit()
                     and not _is_running(int(runner))
                 ):
+                    if state == "active":
+                        # `stop` asks first, and a bot could ignore that for a long time.
+                        _ = _systemctl("kill", "--signal=KILL", unit)
                     _clear_scope(unit, stop=state == "active")
 
 
