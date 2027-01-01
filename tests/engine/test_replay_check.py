@@ -9,8 +9,8 @@ from test_match import Fails, Kept, Turns, play, says, slow, starts
 
 from ergodiac.core.env import Outcome
 from ergodiac.core.local import connect
-from ergodiac.core.replay import Replay
-from ergodiac.core.replay_file import read_replay, write_replay
+from ergodiac.core.replay import Fault, Replay, ReplayError, Step
+from ergodiac.core.replay_file import ReplayWriter, read_replay, write_replay
 from ergodiac.engine.match import RerunError, play_again
 
 
@@ -170,3 +170,120 @@ def test_replay_accepts_engine_endings(ending):
         assert played.replay.steps[2].actions[0].busy is True
     else:
         assert played.result.stopped == "replay_full"
+
+
+def test_a_full_replay_counts_fields_from_a_newer_writer(monkeypatch):
+    dump = Step.model_dump
+
+    def extended_dump(self, *args, **kwargs):
+        data = dump(self, *args, **kwargs)
+        if kwargs.get("mode") == "json":
+            data["future_field"] = "[" * 3_000
+        return data
+
+    # Add the field while the engine writes each step. Let the reader and rerun see only
+    # their usual fields. The original bytes must still count towards the stop.
+    with monkeypatch.context() as newer_writer:
+        newer_writer.setattr(Step, "model_dump", extended_dump)
+        newer_writer.setattr("test_match.play_again", lambda replay, host: None)
+        played = play(FillsReplay, good)
+    assert played.result.stopped == "replay_full"
+    assert play_again(played.replay, connect(FillsReplay)) is None
+    assert "room" in (play_again(replace(played.replay), connect(FillsReplay)) or "")
+
+
+@pytest.mark.parametrize(
+    ("game", "ending", "change", "message"),
+    [
+        (Turns, "timeout", {"status": "crash", "code": "crash"}, "must forfeit"),
+        (Turns, "timeout", {"status": "limit_exceeded", "code": "limit_exceeded"}, "must forfeit"),
+        (Turns, "timeout", {"busy": False}, "busy flag"),
+        (Turns, "ok", {"busy": True}, "busy flag"),
+        (Turns, "ok", {"code": "ok"}, "good answer"),
+        (HandlesFaults, "ok", {"busy": True}, "busy flag"),
+        (HandlesFaults, "error", {"code": "timeout"}, "inconsistent code"),
+        (HandlesFaults, "invalid", {"code": "not_utf8"}, "inconsistent code"),
+        (HandlesFaults, "protocol", {"code": "bad_value"}, "inconsistent code"),
+        (HandlesFaults, "crash", {"status": "forfeit"}, "forfeit in a game that handles faults"),
+        (HandlesFaults, "limit_exceeded", {"code": "timeout"}, "inconsistent code"),
+        (Turns, "forfeit", {"code": "ok"}, "without a valid failure code"),
+        (Turns, "forfeit", {"code": None}, "without a valid failure code"),
+        (Turns, "forfeit", {"code": "bad_value"}, "without a valid failure code"),
+    ],
+)
+def test_status_code_and_consequence_agree(game, ending, change, message):
+    scripts = {
+        "ok": good,
+        "timeout": slow({1: 101}),
+        "error": says({1: [{"type": "error", "id": 1, "message": "failed"}]}),
+        "invalid": says({1: [{"type": "action", "id": 1, "action": {"kind": "go", "n": -1}}]}),
+        "protocol": says({1: [b"not JSON"]}),
+        "crash": says({1: ["exited"]}),
+        "limit_exceeded": says({1: ["limit_exceeded"]}),
+        "forfeit": slow({1: 101}),
+    }
+    replay = play(game, scripts[ending], failures=1 if ending == "forfeit" else 3).replay
+    deal, step, *rest = replay.steps
+    [answer] = step.actions
+    assert answer.status == ending
+    forged = step.model_copy(update={"actions": (answer.model_copy(update=change),)})
+    difference = check(replace(replay, steps=(deal, forged, *rest)), game) or ""
+    assert difference.startswith("step 0, player 0")
+    assert message in difference
+
+
+@pytest.mark.parametrize("ending", ["completed", "void", "added"])
+def test_result_faults_agree_with_recorded_forfeits(ending):
+    if ending == "void":
+        played = play(Fails, slow({3: 101}), good, failures=1)
+        assert played.result.last_actions
+        assert played.result.last_actions[0].status == "forfeit"
+        game = Fails
+    else:
+        played = play(Turns, slow({1: 101}) if ending == "completed" else good, failures=1)
+        game = Turns
+    faults = (
+        (Fault(seat=0, step=0, code="timeout"),)
+        if ending == "added"
+        else tuple(fault for fault in played.result.faults if fault.seat is None)
+    )
+    result = played.result.model_copy(update={"faults": faults})
+    message = "unmatched" if ending == "added" else "lacks the timeout forfeit fault"
+    assert message in (check(replace(played.replay, result=result), game) or "")
+
+
+def test_a_completed_result_cannot_hold_last_actions(replay):
+    result = replay.result.model_copy(update={"last_actions": ()})
+    assert "last_actions" in (check(replace(replay, result=result)) or "")
+
+
+def test_a_replay_with_an_unknown_result_status_cannot_be_rerun(replay):
+    result = replay.result.model_copy(update={"status": "abandoned"})
+    with pytest.raises(RerunError, match="unknown result status"):
+        _ = check(replace(replay, result=result))
+
+
+def test_an_answer_with_the_wrong_number_names_the_player_and_step(replay):
+    deal, step, *rest = replay.steps
+    [answer] = step.actions
+    forged = step.model_copy(update={"actions": (answer.model_copy(update={"request_id": 50}),)})
+    assert check(replace(replay, steps=(deal, forged, *rest))) == (
+        "step 0, player 0 has an unexpected answer to request 50"
+    )
+
+
+def test_an_unrecorded_forfeit_can_follow_a_host_failure(monkeypatch):
+    write = ReplayWriter.write
+
+    def fail_after_first_request(self, step):
+        if step.step == 1:
+            raise ReplayError("the next step could not be written")
+        write(self, step)
+
+    monkeypatch.setattr(ReplayWriter, "write", fail_after_first_request)
+    played = play(Turns, slow({1: 101}), failures=1)
+    assert played.result.status == "void"
+    assert played.result.last_actions is None
+    assert [fault.code for fault in played.result.faults] == ["timeout", "host_fault"]
+    result = played.result.model_copy(update={"faults": played.result.faults[:1]})
+    assert "unmatched" in (check(replace(played.replay, result=result)) or "")
