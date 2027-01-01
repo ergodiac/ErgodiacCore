@@ -140,10 +140,12 @@ def _play(ladder: Ladder, folder: LadderFolder, about: Description, rounds: int 
     if end is not None and ladder.open_game() is not None:
         end -= 1  # The round that was interrupted is the first one.
     broken = 0
+    changed: set[str] = set()
+    sitting_out: set[str] = set()
     fence_until: float | None = None
     try:
         while True:
-            for news in folder.refresh(ladder.store):
+            for news in folder.refresh(ladder.store, omit=sitting_out):
                 print(printable(news))
             if ladder.open_game() is None and ladder.store.last_round() == end:
                 break
@@ -160,11 +162,16 @@ def _play(ladder: Ladder, folder: LadderFolder, about: Description, rounds: int 
                 game = _play_one(
                     planned, folder, about, ladder.store, fence_holds=fence_until is not None
                 )
-            except BotGoneError:
-                continue  # Refresh will mark the bot gone and skip the rest of its table.
+            except BotGoneError as error:
+                # Try a returned bot once. If it changes again, give the others a turn.
+                sitting_out.update(changed & error.bots)
+                changed.update(error.bots)
+                continue
             if game.result.status != "completed":
                 fence_until = None
             paused = ladder.add(game)
+            changed.clear()
+            sitting_out.clear()
             print(_line(game))
             for name in paused:
                 print(f"{printable(name)} is paused, as it often does not start")
