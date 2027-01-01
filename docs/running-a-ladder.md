@@ -62,7 +62,8 @@ You can change the folder `bots` at any time. The ladder looks at it before ever
 | remove a folder | lets the bot play no more. If the folder comes back, so do its results |
 
 Copy a new version to another place first, and then move the finished folder into `bots`. Otherwise a game
-may start with half of the files.
+may start with half of the files. A game that is already running goes on with what the folder holds. If a
+bot needs a file that you have just moved away, it may forfeit that game, and the game counts.
 
 A bot that often does not start is **paused**, so that it does not spoil the games of others. It plays
 again with a new version, or after `ergodiac ladder myladder --resume ada`.

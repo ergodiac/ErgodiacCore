@@ -438,6 +438,7 @@ uv pip install "./ErgodiacCore-main/packages/engine[check]"
 
 ```python
 from ergodiac.engine.check import check_game
+from take_stones import TakeStones
 
 report = check_game(TakeStones)
 print(report)
@@ -470,7 +471,8 @@ and a pass says nothing about them. Write a function that makes sensible moves, 
 `player=`. It gets a `Request` from `ergodiac.core.boundary`, which holds what a bot would get: `seat`,
 `phase`, `observation`, `legal` and `default`. It returns a legal action. Add
 `from ergodiac.core.boundary import Request` to your game module, then put the function there too.
-Run the last line in the script that imports the game and calls the checker.
+In the script that calls the checker, write `from take_stones import TakeStones, sensible`, and run
+the last line of this there:
 
 ```python
 def sensible(request: Request) -> dict[str, object]:
