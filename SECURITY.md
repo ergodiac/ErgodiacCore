@@ -19,24 +19,31 @@ publish it, or agree a different date with us. We will credit you if you wish.
 
 ## Running other people's bots
 
-A ranked match runs behind the fence on Linux systems that support it. The protections are
-tested before use. The runner refuses a ranked match if any protection fails.
+A ranked match runs behind the fence, on Linux systems that have what the fence needs (see
+[Running a match](docs/running-a-match.md)). Ergodiac tries the protections before a ranked match and
+refuses it if one fails. A ranked ladder tries them before its first game and again every 30 minutes,
+so keep the system as it is while a ladder runs.
 
-Behind a working fence, a bot must be unable to read the runner's memory, read files outside
-those it is shown, or use the network. A way round any of these protections in a ranked match
-is a vulnerability.
+Behind a working fence, a bot must be unable to read the runner's memory, read files outside those it
+is shown, or use the network. A way round any of these protections in a ranked match is a
+vulnerability. One limit is known and is not: two bots that work together can signal each other, such
+as by how busy they keep the computer.
 
 An unranked match may run without the fence. A bot then runs as an ordinary process with the
-permissions of the person who started the match. It can read their files and the match seed,
-use the network and attack the computer. This is expected and is not a vulnerability in itself.
+permissions of the person who started the match. It can read their files and the match seed, change
+files such as the replay, use the network and attack the computer. This is expected and is not a
+vulnerability in itself.
 
-A way for a bot to change a result against the rules or see what the active protections promise
-to hide is a vulnerability.
+In every match, a bot must not be able to change a result against the rules, or to learn what the
+rules hide, by the messages that it sends and receives. A way to do so is a vulnerability.
 
-A game is trusted code. It runs in the match process, outside the fence.
+A game is trusted code. It runs in the match process, outside the fence. Treat a game written by a
+stranger like any other program from a stranger.
 
 Running your own bot on your own computer is fine. For bots written by strangers, use a container,
-a virtual machine or a separate computer that holds nothing private, even with the fence.
+a virtual machine or a separate computer that holds nothing private, even with the fence. Never offer
+a ranked match a `packages` folder that bots have used without the fence. They could have changed it,
+and no check finds that out.
 
 ## Supported versions
 
