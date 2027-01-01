@@ -1,6 +1,8 @@
 """The folder of a ladder: its settings, and the bots in it."""
 
+import time
 import tomllib
+from collections.abc import Collection
 from pathlib import Path
 from typing import Annotated, Final, final
 
@@ -101,7 +103,7 @@ class LadderFolder:
         """Return how to start the bot of an entry."""
         return BotEntry(name=name, folder=self.bots / name)
 
-    def refresh(self, store: LadderStore) -> list[str]:
+    def refresh(self, store: LadderStore, *, omit: Collection[str] = ()) -> list[str]:
         """Bring the entries up to date with the folder of the bots.
 
         A bot whose files have changed is a new version, and plays again if it was paused. One whose
@@ -109,6 +111,7 @@ class LadderFolder:
 
         Args:
             store: The file of the ladder.
+            omit: Bots that changed repeatedly while a game was starting.
 
         Returns:
             What has changed, for the organiser.
@@ -118,7 +121,11 @@ class LadderFolder:
         """
         known = {entry.name: entry for entry in store.entries()}
         names = self._names()
-        found = {entry.name: entry for name in names if (entry := self._entry(name)) is not None}
+        found = {
+            entry.name: entry
+            for name in names
+            if name not in omit and (entry := self._entry(name)) is not None
+        }
         if strange := set(self.settings.authors) - set(names) - set(known):
             message = f"ladder.toml has an author for {sorted(strange)[0]!r}, but there is no bot"
             raise Problem(message)
@@ -151,19 +158,32 @@ class LadderFolder:
 
     def _entry(self, name: str) -> Entry | None:
         bot = self.bot(name)
-        try:
-            if not is_file(bot.folder / "bot.py"):
-                if not is_directory(bot.folder):
-                    return None
-                message = f"the folder {bot.folder} has no bot.py"
-                raise Problem(message)
-            check_files(bot.folder)
-            version = bot_hash(bot.command, bot_files(bot.folder))
-        except (FileNotFoundError, NotADirectoryError):
-            if not is_directory(bot.folder):
+        for _attempt in range(2):
+            if not _has_main(bot.folder):
                 return None
-            raise
-        except BotFilesError as error:
-            message = f"the bot {name} cannot be used: {error}"
-            raise Problem(message) from error
-        return Entry(name=name, author=self.settings.authors.get(name, name), version=version)
+            try:
+                check_files(bot.folder)
+                files = bot_files(bot.folder)
+                if "bot.py" not in files:
+                    continue
+                version = bot_hash(bot.command, files)
+            except (FileNotFoundError, NotADirectoryError):
+                continue  # A file or folder changed between listing and reading it.
+            except BotFilesError as error:
+                message = f"the bot {name} cannot be used: {error}"
+                raise Problem(message) from error
+            return Entry(name=name, author=self.settings.authors.get(name, name), version=version)
+        return None
+
+
+def _has_main(folder: Path) -> bool:
+    """Give a bot folder that still exists time to finish a change."""
+    until = time.monotonic() + 1
+    while not is_file(folder / "bot.py"):
+        if not is_directory(folder):
+            return False
+        if time.monotonic() >= until:
+            message = f"the folder {folder} has no bot.py"
+            raise Problem(message)
+        time.sleep(0.05)
+    return True

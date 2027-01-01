@@ -2,14 +2,19 @@
 
 import io
 import shutil
+import subprocess
 import sys
+import time
 from contextlib import nullcontext
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from ergodiac.cli import ladder, ladder_folder, ladder_game, main
+from ergodiac.cli.files import is_file
 from ergodiac.cli.ladder_folder import LadderFolder
+from ergodiac.cli.ladder_game import BotGoneError
 from ergodiac.core.bots import bot_hash
 from ergodiac.engine import run
 from ergodiac.engine.ladder import LadderStore
@@ -65,26 +70,41 @@ def test_a_bot_can_leave_after_the_game_is_planned(place, monkeypatch, capsys):
     assert all(gone not in seats for seats in played[1:])
     assert len(played) == 3
     assert f"{gone}: gone" in capsys.readouterr().out
+    with LadderStore(place / "ladder.sqlite", "take_stones", 2) as store:
+        assert len(list((place / "games").iterdir())) == len(store.games()) == 2
+
+
+def _task(place, *, ranked=False):
+    out = place / "game"
+    out.mkdir()
+    folder = LadderFolder(place)
+    return ladder_game.Task(
+        game="take_stones",
+        request=run.MatchRequest(bots=(folder.bot("a"), folder.bot("b")), ranked=ranked),
+        folder=out,
+    )
+
+
+def _use_game_process_in_place(monkeypatch):
+    def child(*_args, **_kwargs):
+        def communicate(text, **_options):
+            monkeypatch.setattr(sys, "stdin", SimpleNamespace(buffer=io.BytesIO(text)))
+            process.returncode = ladder_game.main()
+            return b"", b""
+
+        process = SimpleNamespace(communicate=communicate, returncode=None)
+        return nullcontext(process)
+
+    monkeypatch.setattr(
+        ladder_game, "subprocess", SimpleNamespace(Popen=child, PIPE=-1, DEVNULL=-3)
+    )
 
 
 @pytest.mark.parametrize("operation", ["bot_files", "bot_hash", "copy"])
 def test_a_bot_can_leave_while_a_game_reads_it(place, monkeypatch, operation):
     gone = place / "bots" / "a"
-    out = place / "game"
-    out.mkdir()
-    folder = LadderFolder(place)
-    task = ladder_game.Task(
-        game="take_stones",
-        request=run.MatchRequest(
-            bots=(folder.bot("a"), folder.bot("b")), ranked=operation == "copy"
-        ),
-        folder=out,
-    )
-    monkeypatch.setattr(
-        sys,
-        "stdin",
-        SimpleNamespace(buffer=io.BytesIO(task.model_dump_json().encode())),
-    )
+    task = _task(place, ranked=operation == "copy")
+    _use_game_process_in_place(monkeypatch)
     module = shutil if operation == "copy" else run
     read = getattr(module, operation)
 
@@ -93,7 +113,31 @@ def test_a_bot_can_leave_while_a_game_reads_it(place, monkeypatch, operation):
         return read(*args)
 
     monkeypatch.setattr(module, operation, removed)
-    assert ladder_game.main() == 4
+    with pytest.raises(BotGoneError):
+        ladder_game.play_apart(task, 120)
+    assert not task.folder.exists()
+
+
+def test_a_ranked_copy_can_lose_a_file_before_it_is_read(place, monkeypatch):
+    task = _task(place, ranked=True)
+    _use_game_process_in_place(monkeypatch)
+    lost = place / "bots" / "a" / "extra.txt"
+    lost.touch()
+    copy = shutil.copy
+
+    def changed(source, target):
+        if Path(source) == lost:
+            lost.unlink()
+            try:
+                return copy(source, target)
+            finally:
+                lost.touch()  # The parent sees a complete folder again.
+        return copy(source, target)
+
+    monkeypatch.setattr(shutil, "copy", changed)
+    with pytest.raises(BotGoneError):
+        ladder_game.play_apart(task, 120)
+    assert not task.folder.exists()
 
 
 def test_a_bot_that_cannot_be_read_is_still_an_error(place, monkeypatch):
@@ -104,45 +148,91 @@ def test_a_bot_that_cannot_be_read_is_still_an_error(place, monkeypatch):
     assert main(["ladder", str(place), "--rounds", "2"]) == 2
 
 
-def test_a_missing_file_in_a_bot_that_is_still_there_is_an_error(place, monkeypatch, capsys):
-    def lost_file(command, files):
-        files["bot.py"].unlink()
-        return bot_hash(command, files)
-
-    monkeypatch.setattr(ladder_folder, "bot_hash", lost_file)
+def test_a_folder_that_stays_without_bot_py_is_still_an_error(place, monkeypatch, capsys):
+    (place / "bots" / "a" / "bot.py").unlink()
+    seconds = iter(range(100))
+    monkeypatch.setattr(time, "monotonic", lambda: next(seconds))
     assert main(["ladder", str(place), "--rounds", "2"]) == 2
-    assert "bot.py" in capsys.readouterr().err
+    assert "has no bot.py" in capsys.readouterr().err
+
+
+def test_a_bot_can_be_replaced_between_reads(place, monkeypatch):
+    folder = LadderFolder(place)
+    bot = folder.bots / "a"
+    extra = bot / "old.txt"
+    extra.touch()
+    with LadderStore(folder.database, "take_stones", 2) as store:
+        folder.refresh(store)
+
+        def replaced(command, files):
+            if extra.exists():
+                saved = place / "old-a"
+                bot.rename(saved)
+                bot.mkdir()
+                shutil.copyfile(saved / "bot.py", bot / "bot.py")
+            return bot_hash(command, files)
+
+        monkeypatch.setattr(ladder_folder, "bot_hash", replaced)
+        assert folder.refresh(store) == ["a: a new version"]
+
+
+def test_a_replacement_can_arrive_after_the_bot_py_check(place, monkeypatch):
+    folder = LadderFolder(place)
+    bot = folder.bots / "a"
+    entry = bot / "bot.py"
+    source = entry.read_text()
+    with LadderStore(folder.database, "take_stones", 2) as store:
+        folder.refresh(store)
+
+        def replaced(path):
+            if path == entry:
+                monkeypatch.setattr(ladder_folder, "is_file", is_file)
+                bot.rename(place / "old-a")
+                bot.mkdir()
+                try:
+                    return is_file(path)
+                finally:
+                    entry.write_text(source + "# new\n")
+            return is_file(path)
+
+        monkeypatch.setattr(ladder_folder, "is_file", replaced)
+        assert folder.refresh(store) == ["a: a new version"]
+
+
+@pytest.mark.skipif(shutil.which("rm") is None, reason="this trial uses rm -rf")
+def test_rm_rf_can_remove_many_listed_files_before_the_bot_folder(place, monkeypatch):
+    rm = shutil.which("rm")
+    assert rm is not None
+    folder = LadderFolder(place)
+    data = folder.bots / "a" / "data"
+    data.mkdir()
+    for number in range(300):
+        (data / str(number)).touch()
+    with LadderStore(folder.database, "take_stones", 2) as store:
+        folder.refresh(store)
+
+        def removed(command, files):
+            if data.exists():
+                # Remove the contents first, as rm -rf does before removing a bot folder.
+                subprocess.run([rm, "-rf", str(data)], check=True)
+            return bot_hash(command, files)
+
+        monkeypatch.setattr(ladder_folder, "bot_hash", removed)
+        assert folder.refresh(store) == ["a: a new version"]
 
 
 def test_a_bot_can_leave_between_hashing_and_launch(place, monkeypatch):
-    folder = LadderFolder(place)
-    out = place / "game"
-    out.mkdir()
-    task = ladder_game.Task(
-        game="take_stones",
-        request=run.MatchRequest(bots=(folder.bot("a"), folder.bot("b"))),
-        folder=out,
-    )
+    task = _task(place)
+    _use_game_process_in_place(monkeypatch)
 
     def remove_then_make(*args, **kwargs):
-        shutil.rmtree(folder.bot("a").folder)
+        shutil.rmtree(task.request.bots[0].folder)
         return make_supervisor(*args, **kwargs)
 
-    def child(*_args, **_kwargs):
-        def communicate(text, **_options):
-            monkeypatch.setattr(sys, "stdin", SimpleNamespace(buffer=io.BytesIO(text)))
-            process.returncode = ladder_game.main()
-            return b"", b""
-
-        process = SimpleNamespace(communicate=communicate, returncode=None)
-        return nullcontext(process)
-
     monkeypatch.setattr(run, "make_supervisor", remove_then_make)
-    monkeypatch.setattr(
-        ladder_game, "subprocess", SimpleNamespace(Popen=child, PIPE=-1, DEVNULL=-3)
-    )
-    with pytest.raises(getattr(ladder_game, "BotGoneError", ValueError)):
+    with pytest.raises(BotGoneError):
         ladder_game.play_apart(task, 120)
+    assert not task.folder.exists()
 
 
 def test_a_game_with_the_same_exit_status_is_still_a_host_fault(place, monkeypatch):
@@ -161,3 +251,28 @@ def test_a_game_with_the_same_exit_status_is_still_a_host_fault(place, monkeypat
     )
     _, result = ladder_game.play_apart(task, 120)
     assert result.faults[0].code == "host_fault"
+
+
+def test_a_repeatedly_changing_bot_sits_out_until_another_game_can_play(place, monkeypatch):
+    played = []
+    failures = []
+    play = ladder_game.play_apart
+
+    def changing(task, seconds):
+        names = {bot.name for bot in task.request.bots}
+        if not played and (not failures or failures[0] in names):
+            fails = failures[0] if failures else task.request.bots[0].name
+            failures.append(fails)
+            shutil.rmtree(task.folder)
+            raise BotGoneError({fails})
+        played.append(names)
+        return play(task, seconds)
+
+    monkeypatch.setattr(ladder, "play_apart", changing)
+    assert main(["ladder", str(place), "--rounds", "2"]) == 0
+    assert len(failures) == 2
+    assert failures[0] not in played[0]
+    with LadderStore(place / "ladder.sqlite", "take_stones", 2) as store:
+        games = store.games()
+        assert len({(game.block, game.game) for game in games}) == len(games)
+        assert len(list((place / "games").iterdir())) == len(games)
