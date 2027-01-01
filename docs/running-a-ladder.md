@@ -49,7 +49,8 @@ place  bot    points  range        games
 - A place is **provisional** for the first 80 games. Do not trust the range before that: a few games can be
   alike by luck, and it is then far too narrow.
 - After a **new version** of a bot, its old results still count for a while. Until it has played many games,
-  its points and range say more about the old version, and the place is not marked as provisional.
+  its points and range say more about the old version, and `provisional` counts the
+  games of all versions.
 
 [The rules of the ladder](../specs/ladder/README.md) say exactly how bots are paired and ranked.
 
@@ -64,9 +65,10 @@ You can change the folder `bots` at any time. The ladder looks at it before ever
 | remove a folder | lets the bot play no more. If the folder comes back, so do its results |
 
 Copy a new version to another place first. Then move the old folder out of `bots`, and the finished one in.
-If the old one is still there, `mv` puts the new folder inside it. If you copy file by file, a game may
-start with half of the files. A game that is already running goes on with what the folder holds. If a
-bot needs a file that you have just moved away, it may forfeit that game, and the game counts.
+If the old one is still there, `mv` refuses, or puts the new folder inside it. If you copy file by file, a
+game may start with half of the files. In an unranked game that is already running, a bot goes on with what
+the folder holds. If it needs a file that you have just moved away, it may forfeit that game, and the game
+counts.
 
 A bot that often does not start is **paused**, so that it does not spoil the games of others. It plays
 again with a new version, or after `ergodiac ladder myladder --resume ada`.
