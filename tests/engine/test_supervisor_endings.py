@@ -203,3 +203,27 @@ def test_a_scope_left_after_early_stop_is_cleared(monkeypatch, tmp_path, load, s
         bot.end()
         assert _next_fact(supervisor, bot).kind == "exited"
     assert not failed.exists()
+
+
+@fenced
+def test_a_stubborn_bot_of_a_killed_runner_ends_at_once():
+    runner = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+    unit = f"ergodiac-{runner.pid}-{os.urandom(8).hex()}.scope"
+    code = (
+        "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+        "print('ready', flush=True); time.sleep(60)"
+    )
+    command = ["systemd-run", "--user", "--scope", "--quiet", f"--unit={unit}"]
+    with subprocess.Popen([*command, sys.executable, "-c", code], stdout=subprocess.PIPE) as left:
+        try:
+            assert left.stdout is not None
+            assert left.stdout.readline() == b"ready\n"
+            runner.communicate()  # From now on, any fence on this computer may end the bot.
+            assert Fence().problems is not None
+            # Asked politely, it would go on until systemd loses patience after 90 seconds.
+            assert left.wait(5) != 0
+        finally:
+            runner.kill()
+            left.kill()
+            stop = ["systemctl", "--user", "stop", unit]
+            subprocess.run(stop, timeout=5, capture_output=True, check=False)
