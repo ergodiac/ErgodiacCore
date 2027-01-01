@@ -48,6 +48,8 @@ place  bot    points  range        games
   bot may be the better one, which `could be 1 to 2` says in words.
 - A place is **provisional** for the first 80 games. Do not trust the range before that: a few games can be
   alike by luck, and it is then far too narrow.
+- After a **new version** of a bot, its old results still count for a while. Until it has played many games,
+  its points and range say more about the old version, and the place is not marked as provisional.
 
 [The rules of the ladder](../specs/ladder/README.md) say exactly how bots are paired and ranked.
 
