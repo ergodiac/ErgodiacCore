@@ -7,12 +7,12 @@ each action counts with a fixed size, in place of everything about it except the
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Final, Self, final
+from typing import Final, Protocol, Self, final
 
 from ergodiac.core.boundary import Request
 from ergodiac.core.models import JsonObject
 from ergodiac.core.replay import ActionRecord
-from ergodiac.core.replay_file import MAX_LINE, MAX_STEP_VALUES, MAX_STEPS, MAX_VALUES, ReplayWriter
+from ergodiac.core.replay_file import MAX_LINE, MAX_STEP_VALUES, MAX_STEPS, MAX_VALUES
 
 __all__ = ["Room", "Size"]
 
@@ -55,11 +55,18 @@ _LARGEST: Final = Size(210_000, 10_300)
 _GAME_VALUES: Final = MAX_VALUES // 2
 
 
+class _RoomLeft(Protocol):
+    @property
+    def bytes_left(self) -> int: ...
+    @property
+    def values_left(self) -> int: ...
+
+
 @final
 class Room:
     """Counts what a match writes."""
 
-    def __init__(self, writer: ReplayWriter, players: int, max_bytes: int) -> None:
+    def __init__(self, writer: _RoomLeft, players: int, max_bytes: int) -> None:
         """Start to count.
 
         Args:
