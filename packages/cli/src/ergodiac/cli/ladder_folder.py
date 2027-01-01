@@ -207,11 +207,9 @@ class LadderFolder:
                 for folder in self.bots.iterdir()
                 if not folder.name.startswith((".", "_"))
             )
-        except FileNotFoundError:
+        except (FileNotFoundError, NotADirectoryError):
             if not starting:
                 return []
-        except NotADirectoryError:
-            pass
         message = f"there is no folder {self.bots}. Put a folder with a bot.py for each bot in it"
         raise Problem(message)
 

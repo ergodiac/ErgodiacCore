@@ -126,9 +126,9 @@ def _copy(bot: BotEntry, target: Path) -> Path:
         try:
             _ = shutil.copy(source, place)
         except OSError as error:
-            # A failure to write the private copy is a host error.
-            filename = cast("str | None", error.filename)
-            if filename is not None and Path(filename).absolute() == source.absolute():
+            # A failure to write the private copy is a host error. It can name both files.
+            names = cast("tuple[object, object]", (error.filename, error.filename2))
+            if names in {(source, None), (str(source), None)}:
                 with read(bot.name):
                     raise
             raise
