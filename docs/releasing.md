@@ -139,8 +139,9 @@ The Rust package is built with Maturin and Zig. Their versions are fixed in `scr
 
 1. On GitHub, open Actions, then "release", then "Run workflow". Choose the branch `main` and type
    the version, such as `0.0.1`.
-2. Wait for the job `build`. It asks PyPI whether any of the seven packages already has this
-   version. If a package has it, or PyPI cannot be asked, the run stops before any upload.
+2. Wait for the job `build`. Among other things, it asks PyPI whether any of the seven packages already
+   has this version, and stops if one has it or if PyPI cannot be asked. If the job fails, this run
+   published nothing. Repair the cause and start again.
 3. The run now waits for you. Press "Review deployments", tick the environments of stage 1, and press
    "Approve and deploy". Only you should be able to do this.
 4. For the first release, add the next pending publishers now (see above). Then approve stage 2 in
@@ -171,7 +172,7 @@ missing one that it needs.
 | PyPI could not be asked | Nothing was published by this run. Start again later |
 | An upload failed with `invalid-publisher` or `invalid-pending-publisher` | A name differs between PyPI and the workflow. Correct the publisher on PyPI, then press "Re-run failed jobs". This uses the same files, for up to 30 days |
 | "A pending trusted publisher matching this configuration has already been registered" | Two packages have the same environment name in the form. Each needs its own |
-| A re-run failed with "File already exists" | Some files from that job had already arrived. Release the next version |
+| A re-run failed with "File already exists" | Some files from that job had already arrived. Do not work around it: release the next version |
 | A package is wrong | Release the next version with the repair, then *yank* the bad one |
 | A release has a security problem | The same, and quickly. Then publish a security advisory on GitHub (Security tab) |
 | Someone else could have published | Remove the publishers on PyPI (each project, "Manage", "Publishing"), change the password, then follow PyPI's page on [security alerts](https://docs.pypi.org/your-account/security-alerts/) |
