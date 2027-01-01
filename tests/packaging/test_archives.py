@@ -36,6 +36,10 @@ def legal(name: str) -> tuple[str, ...]:
     return NATIVE_LEGAL if name == "ergodiac-native" else LEGAL
 
 
+def licence(name: str) -> str:
+    return "Apache-2.0 AND Unicode-3.0" if name == "ergodiac-native" else "Apache-2.0"
+
+
 @pytest.fixture(scope="module")
 def dist(tmp_path_factory):
     """A folder with the release files or locally built Python packages."""
@@ -79,7 +83,7 @@ def test_there_is_nothing_else_to_upload(dist):
 @pytest.mark.parametrize("name", PROJECTS)
 def test_the_licence_in_each_package_is_the_one_of_the_repository(name):
     folder, project = PROJECTS[name]
-    assert project["license"] == "Apache-2.0"
+    assert project["license"] == licence(name)
     assert project["license-files"] == list(legal(name))
     for file in LEGAL:
         assert (folder / file).read_bytes() == (ROOT / file).read_bytes(), file
@@ -113,7 +117,7 @@ def test_the_page_on_pypi_is_complete(dist, name, suffix):
     assert page["Name"] == name
     assert page["Version"] == PROJECTS[name][1]["version"]
     assert page["Summary"]
-    assert page["License-Expression"] == "Apache-2.0"
+    assert page["License-Expression"] == licence(name)
     assert page.get_all("License-File") == list(legal(name))
     assert page["Requires-Python"] == PROJECTS[name][1]["requires-python"]
     content_type = "text/markdown"
