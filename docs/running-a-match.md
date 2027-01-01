@@ -206,6 +206,9 @@ state in every step. It works for every game, and for a match that is still runn
 recorded outcome. It cannot tell whether player names were swapped in the header or the match was
 made void afterwards. The organiser must compare the header and result with the match they set up.
 It also cannot always tell whether an answer really came too late, if the game went on in the same way.
+If the match was called off before the first step or by a host fault, the check cannot tell whether
+the result blames the right player. It raises `RerunError` when it lacks what it needs to check
+the replay, such as a known answer code or a way to verify a full-replay stop from another version.
 
 ```python
 from pathlib import Path

@@ -6,7 +6,7 @@ Names that a newer version may add to, such as a status, are plain text here. An
 then still show the rest of the match.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Annotated, Literal, Self
 
 from pydantic import AfterValidator, Field, JsonValue, model_validator
@@ -386,10 +386,6 @@ class Replay:
     verdict: Literal["complete", "incomplete", "damaged"] = "incomplete"
     problem: str | None = None
     sha256: str | None = None
-    # Uncompressed bytes and values in the original header and steps.
-    _record_size: tuple[int, int] | None = field(
-        default=None, init=False, repr=False, compare=False
-    )
 
 
 def _publish_step(step: Step, seat: int | None, players: int, *, reveal: bool) -> Step:
