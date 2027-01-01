@@ -4,12 +4,12 @@ import logging
 import os
 import shutil
 import sys
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from errno import EEXIST
 from functools import cache
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory, gettempdir
-from typing import Annotated, Literal
+from typing import Annotated, Literal, cast
 from uuid import uuid4
 
 from pydantic import Field
@@ -19,6 +19,7 @@ from ergodiac.core.boundary import Host
 from ergodiac.core.clock import Clock
 from ergodiac.core.models import Hash, InputModel
 from ergodiac.core.seeds import MasterSeed
+from ergodiac.engine._bot_reads import bot_reader
 from ergodiac.engine.match import BotVersion, MatchReport, MatchSettings, play_match
 from ergodiac.engine.supervisor import (
     BotProgram,
@@ -116,11 +117,27 @@ def best_launcher() -> Launcher:
 
 def _copy(bot: BotEntry, target: Path) -> Path:
     """Copy only the files that count towards the version of a bot."""
-    for name, source in bot_files(bot.folder).items():
+    read = bot_reader.get()
+    with read(bot.name):
+        files = bot_files(bot.folder)
+    for name, source in files.items():
         place = target / PurePosixPath(name)
         place.parent.mkdir(parents=True, exist_ok=True)
-        _ = shutil.copy(source, place)
+        try:
+            _ = shutil.copy(source, place)
+        except OSError as error:
+            # A failure to write the private copy is a host error.
+            filename = cast("str | None", error.filename)
+            if filename is not None and Path(filename).absolute() == source.absolute():
+                with read(bot.name):
+                    raise
+            raise
     return target
+
+
+def _version(bot: BotEntry, folder: Path, *, ranked: bool) -> BotVersion:
+    with bot_reader.get()(bot.name) if not ranked else nullcontext():
+        return BotVersion(name=bot.name, version_hash=bot_hash(bot.command, bot_files(folder)))
 
 
 def _packages(folder: Path, *others: Path) -> Packages:
@@ -190,7 +207,7 @@ def run_match(
             game_version=request.game_version,
             package_hash=request.package_hash,
             bots=tuple(
-                BotVersion(name=bot.name, version_hash=bot_hash(bot.command, bot_files(folder)))
+                _version(bot, folder, ranked=request.ranked)
                 for bot, folder in zip(request.bots, folders, strict=True)
             ),
             clock=request.clock,

@@ -11,8 +11,9 @@ from pydantic import Field, ValidationError
 from ergodiac.cli.bots import check_files
 from ergodiac.cli.files import is_directory, is_file
 from ergodiac.cli.find import printable
+from ergodiac.cli.ladder_bot import BotReadError, read_bot
 from ergodiac.cli.problem import Problem
-from ergodiac.core.bots import BotFilesError, bot_files, bot_hash
+from ergodiac.core.bots import bot_files, bot_hash
 from ergodiac.core.clock import Clock
 from ergodiac.core.models import InputModel, PlainObject
 from ergodiac.engine import BotEntry
@@ -87,8 +88,7 @@ class LadderFolder:
             message = f"{file}: {printable(f'{where}: ' if where else '')}{wrong['msg']}"
             raise Problem(message) from error
         self.database: Final = path / "ladder.sqlite"
-        self._unreadable: set[str] = set()
-        self._reported: Final[set[tuple[str, str]]] = set()
+        self._reported: Final[dict[str, str]] = {}
 
     @property
     def bots(self) -> Path:
@@ -106,7 +106,12 @@ class LadderFolder:
         return BotEntry(name=name, folder=self.bots / name)
 
     def refresh(
-        self, store: LadderStore, *, starting: bool = True, omit: Collection[str] = ()
+        self,
+        store: LadderStore,
+        *,
+        starting: bool = True,
+        omit: Collection[str] = (),
+        unavailable: set[str] | None = None,
     ) -> list[str]:
         """Bring the entries up to date with the folder of the bots.
 
@@ -117,18 +122,26 @@ class LadderFolder:
             store: The file of the ladder.
             starting: Whether to insist that every bot folder can be used.
             omit: Bots that changed repeatedly while a game was starting.
+            unavailable: If given, replace its contents with the names of folders that cannot
+                be used on this scan.
 
         Returns:
             What has changed, for the organiser.
 
         Raises:
-            Problem: If a bot cannot be used, or an author has no bot.
+            Problem: If the bots folder cannot be found at startup, or a bot or its author
+                settings are invalid at startup.
+            OSError: If the ladder's own files cannot be read or written.
         """
         known = {entry.name: entry for entry in store.entries()}
-        names = self._names()
-        found, news = self._read_entries(names, starting=starting, omit=omit)
-        self._unreadable = set(names) - found.keys()
-        if starting and (strange := set(self.settings.authors) - set(names) - set(known)):
+        names = self._names(starting=starting)
+        found, news, unreadable = self._read_entries(names, starting=starting, omit=omit)
+        if unavailable is not None:
+            unavailable.clear()
+            unavailable.update(unreadable)
+        if starting and (
+            strange := set(self.settings.authors) - found.keys() - unreadable - known.keys()
+        ):
             message = f"ladder.toml has an author for {sorted(strange)[0]!r}, but there is no bot"
             raise Problem(message)
         for name, entry in found.items():
@@ -147,46 +160,60 @@ class LadderFolder:
 
     def _read_entries(
         self, names: list[str], *, starting: bool, omit: Collection[str]
-    ) -> tuple[dict[str, Entry], list[str]]:
+    ) -> tuple[dict[str, Entry], list[str], set[str]]:
         found: dict[str, Entry] = {}
         news: list[str] = []
+        unavailable = set(omit)
         for name in names:
             if name in omit:
                 continue
             try:
-                entry = self._entry(name, starting=starting)
-            except (Problem, PermissionError) as error:
+                with read_bot(name):
+                    if not is_directory(self.bots / name):
+                        continue
+                    unavailable.add(name)
+                    if (entry := self._entry(name, starting=starting)) is not None:
+                        found[name] = entry
+                        unavailable.discard(name)
+                        _ = self._reported.pop(name, None)
+            except BotReadError as error:
                 if starting:
-                    raise
-                reason = (name, str(error))
-                if reason not in self._reported:
-                    self._reported.add(reason)
-                    news.append(f"{name}: sitting out. {error}")
-            else:
-                if entry is not None:
-                    found[name] = entry
-        return found, news
+                    raise error.error from None
+                unavailable.add(name)
+                if notice := self.sit_out(name, str(error)):
+                    news.append(notice)
+        return found, news, unavailable
 
-    def can_wait(self, store: LadderStore) -> bool:
+    def sit_out(self, name: str, reason: str) -> str | None:
+        """Report a new reason for sitting out until the bot can be used again."""
+        if self._reported.get(name) == reason:
+            return None
+        self._reported[name] = reason
+        return f"{name}: sitting out. {reason}"
+
+    def can_wait(self, store: LadderStore, unavailable: set[str]) -> bool:
         """Say whether returning bots could fill a table without any paused bots."""
         entries = {entry.name: entry for entry in store.entries()}
         authors = {entry.author for entry in entries.values() if not entry.paused}
         authors.update(
-            self.settings.authors.get(name, name) for name in self._unreadable - entries.keys()
+            self.settings.authors.get(name, name) for name in unavailable - entries.keys()
         )
         return len(authors) >= self.settings.players
 
-    def _names(self) -> list[str]:
-        if not is_directory(self.bots):
-            message = (
-                f"there is no folder {self.bots}. Put a folder with a bot.py for each bot in it"
+    def _names(self, *, starting: bool) -> list[str]:
+        try:
+            return sorted(
+                folder.name
+                for folder in self.bots.iterdir()
+                if not folder.name.startswith((".", "_"))
             )
-            raise Problem(message)
-        return sorted(
-            folder.name
-            for folder in self.bots.iterdir()
-            if not folder.name.startswith((".", "_")) and is_directory(folder)
-        )
+        except FileNotFoundError:
+            if not starting:
+                return []
+        except NotADirectoryError:
+            pass
+        message = f"there is no folder {self.bots}. Put a folder with a bot.py for each bot in it"
+        raise Problem(message)
 
     def _entry(self, name: str, *, starting: bool) -> Entry | None:
         bot = self.bot(name)
@@ -201,9 +228,6 @@ class LadderFolder:
                 version = bot_hash(bot.command, files)
             except (FileNotFoundError, NotADirectoryError):
                 continue  # A file or folder changed between listing and reading it.
-            except BotFilesError as error:
-                message = f"the bot {name} cannot be used: {error}"
-                raise Problem(message) from error
             return Entry(name=name, author=self.settings.authors.get(name, name), version=version)
         return None
 
