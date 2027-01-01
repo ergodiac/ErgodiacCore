@@ -2,6 +2,7 @@
 
 import fcntl
 import os
+import select
 import signal
 import sys
 import termios
@@ -26,6 +27,24 @@ def fact(bot, seconds):
     return found
 
 
+def typed():
+    """Read a line of the terminal.
+
+    A Ctrl-C that comes just before `input` starts to read does not wake it, and it would wait for
+    ever. So this waits in short steps, and Python looks for a Ctrl-C between them.
+    """
+    while not select.select([0], [], [], 0.05)[0]:
+        pass
+    return input()
+
+
+def rest(seconds):
+    """Sleep in short steps, for the same reason."""
+    until = time.monotonic() + seconds
+    while time.monotonic() < until:
+        time.sleep(0.05)
+
+
 # Tests that run in the background, or with nohup, pass on that these are ignored.
 signal.signal(signal.SIGINT, signal.default_int_handler)
 signal.signal(signal.SIGHUP, signal.SIG_DFL)
@@ -42,9 +61,9 @@ ready = fact(terminal, 20).line.decode()
 # The test sends Ctrl-C as soon as it reads this, so it can come before `say` returns.
 try:
     say("reader", ready)
-    say("typed", input())
+    say("typed", typed())
     say("reader", fact(terminal, 0.2).kind)
-    time.sleep(60)
+    rest(60)
 except KeyboardInterrupt:
     echo.send(b"still here\n", asks=True)
     say("echo", fact(echo, 20).line.decode())
