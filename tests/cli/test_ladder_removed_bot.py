@@ -14,11 +14,13 @@ import pytest
 
 from ergodiac.cli import ladder, ladder_folder, ladder_game, main
 from ergodiac.cli.files import is_file
+from ergodiac.cli.ladder_bot import read_bot
 from ergodiac.cli.ladder_folder import LadderFolder
 from ergodiac.cli.ladder_game import BotGoneError
 from ergodiac.cli.problem import Problem
 from ergodiac.core.bots import BotFilesError, bot_files, bot_hash
 from ergodiac.engine import run
+from ergodiac.engine._bot_reads import bot_reader
 from ergodiac.engine.ladder import LadderStore
 from ergodiac.engine.match import play_match
 from ergodiac.engine.supervisor import make_supervisor
@@ -529,6 +531,41 @@ def test_an_old_reason_is_reported_again_after_the_bot_was_usable(place):
             assert folder.refresh(store, starting=False) == []
             invalid.unlink()
             assert folder.refresh(store, starting=False) == ["a: back"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no limit for the size of a file")
+def test_a_copy_that_does_not_fit_is_no_error_of_the_bot(place, monkeypatch):
+    import resource  # noqa: PLC0415  # reason: Windows does not have it
+
+    bot = LadderFolder(place).bot("a")
+    (bot.folder / "data.bin").write_bytes(bytes(300_000))
+    used = []
+
+    def read(name):
+        used.append(name)
+        return read_bot(name)
+
+    token = bot_reader.set(read)
+    limits = resource.getrlimit(resource.RLIMIT_FSIZE)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (200_000, limits[1]))
+    try:
+        with pytest.raises(OSError, match="File too large"):
+            run._copy(bot, place / "copy")
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, limits)
+        bot_reader.reset(token)
+    assert used == ["a"]
+
+
+def test_the_bots_folder_can_be_a_file_for_a_moment(place):
+    folder = LadderFolder(place)
+    with LadderStore(folder.database, "take_stones", 2) as store:
+        folder.refresh(store)
+        folder.bots.rename(place / "hold")
+        folder.bots.touch()
+        assert folder.refresh(store, starting=False) == ["a: gone", "b: gone", "c: gone"]
+        with pytest.raises(Problem, match="there is no folder"):
+            folder.refresh(store)
 
 
 def test_a_ranked_copy_write_error_is_still_fatal(place, monkeypatch):

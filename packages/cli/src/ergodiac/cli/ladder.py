@@ -168,7 +168,7 @@ def _plan(
             break
         time.sleep(min(1, left))
         sitting_out.clear()
-    message = f"a table needs {players} bots of different authors that are not paused"
+    message = f"a table needs {players} bots of different authors that are ready to play"
     raise Problem(message)
 
 
