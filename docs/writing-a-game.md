@@ -324,8 +324,10 @@ as the last card that was played. Otherwise the checker takes the event for a le
 watches the replay cannot see the card. After the last step nobody is asked again, so tell the players
 with `emit()` about anything that the last state newly shows them.
 
-Hidden means hidden from the players and from the ordinary replay. The organiser can also publish a
-copy that shows everything, so a card that nobody saw may become public after the match.
+Hidden means hidden from the players and from a copy of the replay for one of them. The replay that a
+match writes is for the organiser and shows everything. `ergodiac replay FOLDER --player 0` shows only
+what player 0 could see. The organiser can also publish a copy that shows everything, so a card that
+nobody saw may become public after the match.
 
 ## The score
 

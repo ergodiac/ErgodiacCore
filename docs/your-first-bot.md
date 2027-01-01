@@ -114,7 +114,7 @@ Failures: none
 
 **You have a bot that plays, and wins.** To let two bots of yours meet, name both:
 `ergodiac match take_stones mybot otherbot`. With `--matches`, they swap seats, so that neither gets the better
-start.
+start. If both folders have the same name, the numbers behind it follow the order of your command.
 
 ## 4. Look inside
 

@@ -61,8 +61,9 @@ You can change the folder `bots` at any time. The ladder looks at it before ever
 | replace the files of a bot | goes on with the new version. Results of old versions count less, once there are many |
 | remove a folder | lets the bot play no more. If the folder comes back, so do its results |
 
-Copy a new version to another place first, and then move the finished folder into `bots`. Otherwise a game
-may start with half of the files. A game that is already running goes on with what the folder holds. If a
+Copy a new version to another place first. Then move the old folder out of `bots`, and the finished one in.
+If the old one is still there, `mv` puts the new folder inside it. If you copy file by file, a game may
+start with half of the files. A game that is already running goes on with what the folder holds. If a
 bot needs a file that you have just moved away, it may forfeit that game, and the game counts.
 
 A bot that often does not start is **paused**, so that it does not spoil the games of others. It plays
@@ -70,7 +71,7 @@ again with a new version, or after `ergodiac ladder myladder --resume ada`.
 
 ## The settings
 
-All of these may be left out, except for the first two.
+All of these may be left out, except for the first two. In `[clock]`, give all three times or none.
 
 ```toml
 game = "kaboom"       # as for `ergodiac match`, so also "mygame.py:MyGame"
@@ -118,7 +119,8 @@ let others in.
 
 ## Look at a game
 
-Every game has a folder in `games`, named after its table, its number and its match:
+The ladder prints only the points of a game. To see why a bot lost, such as a crash or a move that came too
+late, look into the folder of that game. It is in `games`, named after its table, its number and its match:
 
 | File | What is in it |
 |---|---|
