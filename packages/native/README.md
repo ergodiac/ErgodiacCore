@@ -10,4 +10,5 @@ For contributors: **does not belong here:** anything without a Python version in
 This package is not a member of the uv workspace, so that working on the Python packages does not
 need a Rust toolchain. The Rust code is in `crates/`.
 
-Part of [Ergodiac](https://github.com/ergodiac/ErgodiacCore). Licensed under Apache-2.0.
+Part of [Ergodiac](https://github.com/ergodiac/ErgodiacCore). Licensed under Apache-2.0. The
+compiled module also contains tables under Unicode-3.0, whose notice is in `LICENSE-THIRD-PARTY`.
