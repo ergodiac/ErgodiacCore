@@ -18,9 +18,10 @@ ergodiac new bots/ada --game take_stones
 ergodiac new bots/grace --game take_stones
 ```
 
-Each folder has a `bot.py` that uses `ergodiac.sdk`. Behind the fence, these bots need the
-`packages` folder set up as in [Packages for the bots](#packages-for-the-bots). Without it,
-the program prints `No result` and says the bots ended with code 1.
+Each folder has a `bot.py` that uses `ergodiac.sdk`. **On Linux, do
+[Packages for the bots](#packages-for-the-bots) first**, because bots behind the fence see only what you
+offer them. Without the folder `packages`, the program prints `No result` and says that the bots ended
+with code 1. Then delete `match.jsonl` before you try again.
 
 Save this as `run_match_example.py` and run it with `python run_match_example.py`.
 

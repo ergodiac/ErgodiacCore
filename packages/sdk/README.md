@@ -24,7 +24,7 @@ if __name__ == "__main__":
 | `request.time_ms`, `request.bank_ms` | The time for this move, and what is left of your extra time |
 | `request.default` | A safe move, if the engine names one |
 | `request.random_action()` | A random legal move: a first bot in one line. In a game that does not list its choices, it is `request.default` |
-| `self.info` | What the engine said at the start: your `seat`, the number of `players`, the game's `config` |
+| `self.info` | What the engine said at the start: your `seat`, the number of `players`, the game's `config`. It is a `dict`: `self.info["config"]` |
 | `self.rng` | Random numbers that repeat when the match is repeated |
 
 A bot can also have the methods `start(self)`, `events(self, events)` and `end(self, result)`. Do not store

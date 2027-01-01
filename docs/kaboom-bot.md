@@ -73,7 +73,8 @@ known = {(card["seat"], card["pos"]): card["card"] for card in seen["known"]}
 
 `known` has every card that you saw and **where it is now**, also after it was swapped or given away. When a
 hand is shuffled, its cards leave `known`, and `hand_history` keeps what you knew about it. `log` has the last
-events, in which you can see what the others do.
+events, in which you can see what the others do. There, `placed` names the card that went onto the pile,
+also after a swap, and `place` is where it came from.
 
 If you count cards: a card that is neither in `pile` nor in `known` is in the deck, or in a hand where you have
 not seen it. When the deck is empty, the pile becomes the new deck, and `pile_history` gets the old pile. The top card of that pile stays, so
