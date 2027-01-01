@@ -391,8 +391,6 @@ class _Lines:
     def __init__(self) -> None:
         self.records: list[Record] = []
         self.size = 0
-        self.record_bytes = 0
-        self.record_values = 0
         self._order = _Order()
         self._digest = hashlib.sha256()
         self._number = 0
@@ -402,12 +400,11 @@ class _Lines:
     def finished(self) -> bool:
         return self._order.last is Footer
 
-    def add(self, line: bytes, values: int) -> str | None:
+    def add(self, line: bytes) -> str | None:
         """Read the next line.
 
         Args:
             line: The line, with its ending.
-            values: How many values the line counts towards the file limit.
 
         Returns:
             The problem, if the line is damaged.
@@ -423,13 +420,9 @@ class _Lines:
         if self._number == 0:
             _check_format(data)
         try:
-            record = _parse(line, data)
-            self._accept(record)
+            self._accept(_parse(line, data))
         except ValueError as error:
             return f"{place}: {error}"
-        if isinstance(record, Header | Step):
-            self.record_bytes += len(line)
-            self.record_values += values
         self._digest.update(line)
         self._number += 1
         return None
@@ -456,7 +449,7 @@ class _Lines:
 
 def _read(
     file: BinaryIO, max_bytes: int, max_line: int, packed: _Packed | None = None
-) -> tuple[_Lines, str | None, bool]:
+) -> tuple[list[Record], str | None, bool]:
     """Read records up to the end or the first problem.
 
     Args:
@@ -481,15 +474,14 @@ def _read(
             line = file.readline(max_line + 1)
         except EOFError:  # A compressed file that was cut off.
             if not lines.finished:
-                return lines, None, True
+                return lines.records, None, True
             problem = "the compressed data is damaged after the footer"
             break
         except (gzip.BadGzipFile, zlib.error):
             problem = "the compressed data is damaged"
             break
         lines.size += len(line)
-        line_values = _check_size(line, max_line)
-        values += line_values
+        values += _check_size(line, max_line)
         if lines.size > max_bytes:
             message = f"the replay is over {max_bytes} bytes"
             raise ReplayError(message)
@@ -499,10 +491,10 @@ def _read(
         if lines.finished and line:
             problem = "there is data after the footer"
         elif not line.endswith(b"\n"):
-            return lines, None, not lines.finished
+            return lines.records, None, not lines.finished
         else:
-            problem = lines.add(line, line_values)
-    return lines, problem, False
+            problem = lines.add(line)
+    return lines.records, problem, False
 
 
 def read_replay(
@@ -535,17 +527,15 @@ def read_replay(
         packed.allowed = _AHEAD
         with gzip.GzipFile(fileobj=packed, mode="rb") as unpacked:
             plain = cast("BinaryIO", cast("object", unpacked))
-            lines, problem, cut = _read(plain, max_bytes, max_line, packed)
+            records, problem, cut = _read(plain, max_bytes, max_line, packed)
     else:
-        lines, problem, cut = _read(source, max_bytes, max_line)
-
-    records = lines.records
+        records, problem, cut = _read(source, max_bytes, max_line)
 
     def only[T: Record](kind: type[T]) -> T | None:
         return next((record for record in records if isinstance(record, kind)), None)
 
     footer = only(Footer)
-    replay = Replay(
+    return Replay(
         header=only(Header),
         steps=tuple(record for record in records if isinstance(record, Step)),
         result=only(Result),
@@ -554,8 +544,6 @@ def read_replay(
         problem=problem,
         sha256=footer.sha256 if footer and not problem and not cut else None,
     )
-    object.__setattr__(replay, "_record_size", (lines.record_bytes, lines.record_values))
-    return replay
 
 
 def compress(source: Path, target: Path) -> None:

@@ -1,6 +1,8 @@
 """Replaying a match checks that its records agree with one another."""
 
+import hashlib
 import io
+import json
 from dataclasses import replace
 
 import pytest
@@ -172,7 +174,7 @@ def test_replay_accepts_engine_endings(ending):
         assert played.result.stopped == "replay_full"
 
 
-def test_a_full_replay_counts_fields_from_a_newer_writer(monkeypatch):
+def test_a_full_replay_written_with_extra_fields_needs_its_engine_version(monkeypatch):
     dump = Step.model_dump
 
     def extended_dump(self, *args, **kwargs):
@@ -182,14 +184,17 @@ def test_a_full_replay_counts_fields_from_a_newer_writer(monkeypatch):
         return data
 
     # Add the field while the engine writes each step. Let the reader and rerun see only
-    # their usual fields. The original bytes must still count towards the stop.
+    # their usual fields. Only the newer writer knows why it ran out of room.
     with monkeypatch.context() as newer_writer:
         newer_writer.setattr(Step, "model_dump", extended_dump)
         newer_writer.setattr("test_match.play_again", lambda replay, host: None)
         played = play(FillsReplay, good)
     assert played.result.stopped == "replay_full"
-    assert play_again(played.replay, connect(FillsReplay)) is None
-    assert "room" in (play_again(replace(played.replay), connect(FillsReplay)) or "")
+    assert played.replay.header is not None
+    header = played.replay.header.model_copy(update={"engine_version": "999.0"})
+    foreign = replace(played.replay, header=header)
+    with pytest.raises(RerunError, match=r"999\.0.*cannot tell whether it was full"):
+        _ = check(foreign, FillsReplay)
 
 
 @pytest.mark.parametrize(
@@ -228,7 +233,7 @@ def test_status_code_and_consequence_agree(game, ending, change, message):
     assert answer.status == ending
     forged = step.model_copy(update={"actions": (answer.model_copy(update=change),)})
     difference = check(replace(replay, steps=(deal, forged, *rest)), game) or ""
-    assert difference.startswith("step 0, player 0")
+    assert difference.startswith("the answer in step 1 of player 0 to request 1")
     assert message in difference
 
 
@@ -268,7 +273,7 @@ def test_an_answer_with_the_wrong_number_names_the_player_and_step(replay):
     [answer] = step.actions
     forged = step.model_copy(update={"actions": (answer.model_copy(update={"request_id": 50}),)})
     assert check(replace(replay, steps=(deal, forged, *rest))) == (
-        "step 0, player 0 has an unexpected answer to request 50"
+        "the answer in step 1 of player 0 to request 50 was not expected"
     )
 
 
@@ -287,3 +292,63 @@ def test_an_unrecorded_forfeit_can_follow_a_host_failure(monkeypatch):
     assert [fault.code for fault in played.result.faults] == ["timeout", "host_fault"]
     result = played.result.model_copy(update={"faults": played.result.faults[:1]})
     assert "unmatched" in (check(replace(played.replay, result=result)) or "")
+
+
+def read_records(records):
+    data = b"".join(
+        json.dumps(record, separators=(",", ":")).encode() + b"\n" for record in records
+    )
+    footer = {"type": "footer", "records": len(records), "sha256": hashlib.sha256(data).hexdigest()}
+    replay = read_replay(io.BytesIO(data + json.dumps(footer).encode() + b"\n"))
+    assert replay.verdict == "complete"
+    return replay
+
+
+@pytest.mark.parametrize(
+    "field", ["debug", "observation", "reason", "future_field", "future_record"]
+)
+def test_padding_cannot_justify_a_full_replay_stop(replay, monkeypatch, field):
+    # Leave enough room for a next step, with a margin smaller than the added padding.
+    host = connect(Turns)
+    limit = host.description.max_bytes + 210_000 + 30_000
+    monkeypatch.setattr("ergodiac.engine.match.rerun.MAX_STEPS", limit)
+    header = replay.header.model_dump(mode="json")
+    deal, last = (step.model_dump(mode="json") for step in replay.steps[:2])
+    records = [header, deal, last]
+    padding = "🂡" * 10_000
+    if field == "debug":
+        last["debug"] = [padding]
+    elif field == "observation":
+        last["requests"][0]["observation"] = {"padding": padding}
+    elif field == "reason":
+        last["actions"][0]["reason"] = padding
+    elif field == "future_field":
+        last[field] = padding
+    else:
+        records.append({"type": "future_record", "padding": padding})
+    result = replay.result.model_dump(mode="json")
+    result["stopped"] = "replay_full"
+    records.extend([result, replay.seeds.model_dump(mode="json")])
+    assert "room for another step" in (play_again(read_records(records), host) or "")
+
+    header["engine_version"] = "999.0"
+    with pytest.raises(RerunError, match=r"999\.0.*cannot tell whether it was full"):
+        _ = play_again(read_records(records), connect(Turns))
+
+
+@pytest.mark.parametrize("change", [{"status": "future_status"}, {"code": "future_code"}])
+def test_an_unknown_answer_value_makes_the_rerun_inconclusive(replay, change):
+    deal, step, *rest = replay.steps
+    [answer] = step.actions
+    altered = step.model_copy(update={"actions": (answer.model_copy(update=change),)})
+    name, value = next(iter(change.items()))
+    message = f"the answer in step 1 of player 0 to request 1 has an unknown {name}: '{value}'"
+    with pytest.raises(RerunError, match=message):
+        _ = check(replace(replay, steps=(deal, altered, *rest)))
+
+
+def test_an_unknown_result_fault_code_makes_the_rerun_inconclusive(replay):
+    fault = Fault(code="future_code", seat=0, step=1)
+    result = replay.result.model_copy(update={"faults": (fault,)})
+    with pytest.raises(RerunError, match="step 1, player 0 has an unknown code: 'future_code'"):
+        _ = check(replace(replay, result=result))

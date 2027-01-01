@@ -12,6 +12,7 @@ from ergodiac.core.replay import ActionRecord, Header, Replay, Result, Step
 from ergodiac.core.replay_file import MAX_STEP_VALUES, MAX_STEPS
 from ergodiac.core.seeds import ALGORITHM, ALGORITHM_VERSION, MasterSeed
 from ergodiac.engine.match.room import Room, Size
+from ergodiac.engine.version import __version__
 
 __all__ = ["RerunError", "play_again"]
 
@@ -45,6 +46,14 @@ _FAILURE_CODES: Final = {
     "crash": {"crash"},
     "limit_exceeded": {"limit_exceeded"},
 }
+_STATUSES: Final = {"ok", "forfeit", *_FAILURE_CODES}
+_KNOWN_CODES: Final = {
+    "ok",
+    "game_error",
+    "host_fault",
+    *_FAILURE_CODES,
+    *(code for codes in _FAILURE_CODES.values() for code in codes),
+}
 _TERMINAL_FAILURES: Final = {"crash", "limit_exceeded"}
 
 
@@ -52,9 +61,14 @@ class _ReplayRecordError(ValueError):
     """The records disagree before they are sent to the game."""
 
 
+def _answer_at(step: int, seat: int, request: int) -> str:
+    return f"the answer in step {step} of player {seat} to request {request}"
+
+
 def _reply(record: ActionRecord, request: Request, *, handles_faults: bool, step: int) -> Reply:
-    where = f"step {step}, player {record.seat}, request {record.request_id}"
+    where = _answer_at(step, record.seat, record.request_id)
     status, code, action = record.status, record.code, record.action
+    _check_answer_vocabulary(where, status, code)
     if record.busy is not None and (not handles_faults or status in {"ok", "forfeit"}):
         raise _ReplayRecordError(f"{where} cannot have a busy flag")
     if status == "ok":
@@ -77,6 +91,13 @@ def _reply(record: ActionRecord, request: Request, *, handles_faults: bool, step
     if request.default is None or _differ(action, request.default):
         raise _ReplayRecordError(f"{where} does not give the default action")
     return Reply(seat=record.seat, action=request.default)
+
+
+def _check_answer_vocabulary(where: str, status: str, code: str | None) -> None:
+    if status not in _STATUSES:
+        raise RerunError(f"{where} has an unknown status: {status!r}")
+    if code is not None and code not in _KNOWN_CODES:
+        raise RerunError(f"{where} has an unknown code: {code!r}")
 
 
 def _check_forfeit(record: ActionRecord, *, handles_faults: bool, where: str) -> None:
@@ -102,44 +123,42 @@ def _replies(
     for record in actions:
         seat = record.seat
         if seat in seen or record.request_id != numbers.get(seat):
-            where = f"step {step}, player {seat}"
-            raise _ReplayRecordError(
-                f"{where} has an unexpected answer to request {record.request_id}"
-            )
+            where = _answer_at(step, seat, record.request_id)
+            raise _ReplayRecordError(f"{where} was not expected")
         replies.append(_reply(record, requests[seat], handles_faults=handles_faults, step=step))
         seen.add(seat)
     if missing := numbers.keys() - seen:
         seat = min(missing)
-        raise _ReplayRecordError(
-            f"step {step}, player {seat} is missing the answer to request {numbers[seat]}"
-        )
+        where = _answer_at(step, seat, numbers[seat])
+        raise _ReplayRecordError(f"{where} is missing")
     return replies
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class _Budget:
     bytes_left: int
     values_left: int
 
-
-def _has_room(replay: Replay, header: Header, position: Position, host: Host) -> bool:
-    size = replay._record_size  # pyright: ignore[reportPrivateUsage]  # reason: reruns need the reader's private counts
-    if size is None:
-        total = Size(0, 0)
-        for record in (header, *replay.steps):
-            total += Size.of(record.model_dump(mode="json"))
-        size = total.size + 1 + len(replay.steps), total.values
-    budget = _Budget(MAX_STEPS - size[0], MAX_STEP_VALUES - size[1])
-    room = Room(budget, len(header.players), host.description.max_bytes)
-    for step in replay.steps:
-        room.add(step.actions)
-    return room.has_step(position.requests)
+    def count(self, step: Step, position: Position) -> None:
+        data = step.model_dump(
+            mode="json", exclude={"debug": True, "requests": {"__all__": {"observation"}}}
+        )
+        if position.debug:
+            data["debug"] = list(position.debug)
+        size = Size.of(data)
+        self.bytes_left -= size.size + 1
+        self.values_left -= size.values
 
 
 def _check_stop(
-    header: Header, result: Result, replay: Replay, position: Position, host: Host
+    engine_version: str,
+    result: Result,
+    last: Step,
+    position: Position,
+    max_steps: int,
+    *,
+    room: Room | None,
 ) -> str | None:
-    last = replay.steps[-1]
     reason = result.stopped
     if reason is None:
         return (
@@ -152,18 +171,23 @@ def _check_stop(
     if reason == "step_limit":
         return (
             "the match stopped at a step other than the step limit"
-            if last.step != host.description.max_steps
+            if last.step != max_steps
             else None
         )
-    if reason == "replay_full":
-        if last.step >= host.description.max_steps:
+    if room is not None:
+        if last.step >= max_steps:
             return "the match stopped for a full replay at the step limit"
-        return (
-            "the match stopped for a full replay with room for another step"
-            if _has_room(replay, header, position, host)
-            else None
-        )
+        return _full_stop(engine_version, room, position)
     return "the result gives an unknown reason for stopping early"
+
+
+def _full_stop(engine_version: str, room: Room, position: Position) -> str | None:
+    if not room.has_step(position.requests):
+        return None
+    if engine_version != __version__:
+        uncertainty = f"This version ({__version__}) cannot tell whether it was full."
+        raise RerunError(f"Engine version {engine_version!r} wrote the file. {uncertainty}")
+    return "the match stopped for a full replay with room for another step"
 
 
 type _Forfeit = tuple[int, int, str]
@@ -277,6 +301,7 @@ def play_again(replay: Replay, host: Host) -> str | None:
     if result.status not in {"completed", "void"}:
         message = f"the replay has an unknown result status: {result.status}"
         raise RerunError(message)
+    _check_fault_vocabulary(result)
     if not replay.steps:
         if result.status != "void" or result.outcome is not None or result.stopped is not None:
             return "the result does not fit a match called off before the deal"
@@ -286,10 +311,27 @@ def play_again(replay: Replay, host: Host) -> str | None:
     try:
         position = host.start(len(header.players), MasterSeed(seeds.master_seed).game_seed())
         return _compare_steps(replay, position, host, header, result)
+    except RerunError:
+        raise
     except _ReplayRecordError as error:
         return str(error)
     except (GameError, ValueError, RuntimeError) as error:
         return f"the game does not accept what the replay holds: {error}"
+
+
+def _check_fault_vocabulary(result: Result) -> None:
+    for fault in result.faults:
+        if fault.code not in _KNOWN_CODES:
+            where = f"a result fault for step {fault.step}, player {fault.seat}"
+            raise RerunError(f"{where} has an unknown code: {fault.code!r}")
+
+
+def _replay_room(header: Header, max_bytes: int, result: Result) -> tuple[_Budget, Room | None]:
+    if result.stopped != "replay_full":
+        return _Budget(0, 0), None
+    size = Size.of(header.model_dump(mode="json"))
+    budget = _Budget(MAX_STEPS - size.size - 1, MAX_STEP_VALUES - size.values)
+    return budget, Room(budget, len(header.players), max_bytes)
 
 
 def _compare_steps(
@@ -297,21 +339,28 @@ def _compare_steps(
 ) -> str | None:
     steps = replay.steps
     if steps[0].actions:
-        seat = steps[0].actions[0].seat
-        return f"step 0, player {seat} has an answer before the first request"
+        record = steps[0].actions[0]
+        where = _answer_at(0, record.seat, record.request_id)
+        return f"{where} was not expected"
     counts: dict[int, int] = {}
     numbers: dict[int, int] = {}
     forfeits: Counter[_Forfeit] = Counter()
-    handles_faults = host.description.handles_faults
+    about = host.description
+    handles_faults = about.handles_faults
+    budget, room = _replay_room(header, about.max_bytes, result)
     for step in steps:
         if step.step > 0:
             replies = _replies(
-                step.actions, position, numbers, handles_faults=handles_faults, step=step.step - 1
+                step.actions, position, numbers, handles_faults=handles_faults, step=step.step
             )
             _remember_forfeits(step.actions, step.step - 1, forfeits)
             position = host.step(replies)
         if (difference := _difference(position, step)) is not None:
             return difference
+        if room is not None:
+            budget.count(step, position)
+            # Use the match's fixed budget for action metadata, regardless of its recorded size.
+            room.add(step.actions)
         numbers = {}
         for request in step.requests:
             number = counts.get(request.seat, 0) + 1
@@ -327,7 +376,11 @@ def _compare_steps(
         )
         _remember_forfeits(result.last_actions, last.step, forfeits)
     _check_faults(result, forfeits, last, handles_faults=handles_faults)
-    if (difference := _check_stop(header, result, replay, position, host)) is not None:
+    if (
+        difference := _check_stop(
+            header.engine_version, result, last, position, about.max_steps, room=room
+        )
+    ) is not None:
         return difference
     if result.outcome is None:
         return None  # A void result has no game score to compare.
