@@ -87,6 +87,8 @@ class LadderFolder:
             message = f"{file}: {printable(f'{where}: ' if where else '')}{wrong['msg']}"
             raise Problem(message) from error
         self.database: Final = path / "ladder.sqlite"
+        self._unreadable: set[str] = set()
+        self._reported: Final[set[tuple[str, str]]] = set()
 
     @property
     def bots(self) -> Path:
@@ -103,7 +105,9 @@ class LadderFolder:
         """Return how to start the bot of an entry."""
         return BotEntry(name=name, folder=self.bots / name)
 
-    def refresh(self, store: LadderStore, *, omit: Collection[str] = ()) -> list[str]:
+    def refresh(
+        self, store: LadderStore, *, starting: bool = True, omit: Collection[str] = ()
+    ) -> list[str]:
         """Bring the entries up to date with the folder of the bots.
 
         A bot whose files have changed is a new version, and plays again if it was paused. One whose
@@ -111,6 +115,7 @@ class LadderFolder:
 
         Args:
             store: The file of the ladder.
+            starting: Whether to insist that every bot folder can be used.
             omit: Bots that changed repeatedly while a game was starting.
 
         Returns:
@@ -121,15 +126,11 @@ class LadderFolder:
         """
         known = {entry.name: entry for entry in store.entries()}
         names = self._names()
-        found = {
-            entry.name: entry
-            for name in names
-            if name not in omit and (entry := self._entry(name)) is not None
-        }
-        if strange := set(self.settings.authors) - set(names) - set(known):
+        found, news = self._read_entries(names, starting=starting, omit=omit)
+        self._unreadable = set(names) - found.keys()
+        if starting and (strange := set(self.settings.authors) - set(names) - set(known)):
             message = f"ladder.toml has an author for {sorted(strange)[0]!r}, but there is no bot"
             raise Problem(message)
-        news: list[str] = []
         for name, entry in found.items():
             before = known.get(name)
             if before is None or before.version != entry.version:
@@ -144,6 +145,37 @@ class LadderFolder:
                 store.put_entry(before.model_copy(update={"gone": True}))
         return news
 
+    def _read_entries(
+        self, names: list[str], *, starting: bool, omit: Collection[str]
+    ) -> tuple[dict[str, Entry], list[str]]:
+        found: dict[str, Entry] = {}
+        news: list[str] = []
+        for name in names:
+            if name in omit:
+                continue
+            try:
+                entry = self._entry(name, starting=starting)
+            except (Problem, PermissionError) as error:
+                if starting:
+                    raise
+                reason = (name, str(error))
+                if reason not in self._reported:
+                    self._reported.add(reason)
+                    news.append(f"{name}: sitting out. {error}")
+            else:
+                if entry is not None:
+                    found[name] = entry
+        return found, news
+
+    def can_wait(self, store: LadderStore) -> bool:
+        """Say whether returning bots could fill a table without any paused bots."""
+        entries = {entry.name: entry for entry in store.entries()}
+        authors = {entry.author for entry in entries.values() if not entry.paused}
+        authors.update(
+            self.settings.authors.get(name, name) for name in self._unreadable - entries.keys()
+        )
+        return len(authors) >= self.settings.players
+
     def _names(self) -> list[str]:
         if not is_directory(self.bots):
             message = (
@@ -156,10 +188,10 @@ class LadderFolder:
             if not folder.name.startswith((".", "_")) and is_directory(folder)
         )
 
-    def _entry(self, name: str) -> Entry | None:
+    def _entry(self, name: str, *, starting: bool) -> Entry | None:
         bot = self.bot(name)
         for _attempt in range(2):
-            if not _has_main(bot.folder):
+            if not _has_main(bot.folder, starting=starting):
                 return None
             try:
                 check_files(bot.folder)
@@ -176,13 +208,13 @@ class LadderFolder:
         return None
 
 
-def _has_main(folder: Path) -> bool:
+def _has_main(folder: Path, *, starting: bool) -> bool:
     """Give a bot folder that still exists time to finish a change."""
     until = time.monotonic() + 1
     while not is_file(folder / "bot.py"):
         if not is_directory(folder):
             return False
-        if time.monotonic() >= until:
+        if not starting or time.monotonic() >= until:
             message = f"the folder {folder} has no bot.py"
             raise Problem(message)
         time.sleep(0.05)
