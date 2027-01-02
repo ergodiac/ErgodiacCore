@@ -252,6 +252,22 @@ class Child(Member):
     pass
 
 
+def test_what_a_game_says_about_itself_has_limits():
+    least = {"name": "a", "rules_version": 1, "min_players": 1, "max_players": 1}
+    most = {"max_players": 1000, "max_steps": 1_000_000, "max_bytes": 1 << 20}
+    _ = Properties.model_validate(least | most)
+    _ = Properties.model_validate(least | {"max_steps": 1, "max_step_ms": 1, "max_bytes": 1})
+    # docs/writing-a-game.md promises these to a game that says nothing else.
+    usual = {"max_steps": 10_000, "max_step_ms": 1000, "max_bytes": 262_144}
+    flags = {"higher_score_wins": True, "handles_faults": False, "background_thinking": False}
+    assert Properties.model_validate(least).model_dump() == least | usual | flags
+    low = ("rules_version", "min_players", "max_steps", "max_step_ms", "max_bytes")
+    beyond = [{name: 0} for name in low] + [{name: n + 1} for name, n in most.items()]
+    for wrong in [*beyond, {"min_players": 2}]:
+        with pytest.raises(ValueError, match="1 validation error"):
+            _ = Properties.model_validate(least | wrong)
+
+
 def test_the_settings_type_is_found():
     assert NoSettings.Config.model_fields == {}
     assert Member.Config is Child.Config is More

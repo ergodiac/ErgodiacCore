@@ -171,6 +171,7 @@ def test_the_depth_limit():
         nest(1, MAX_DEPTH),
         nest_in_objects(1, MAX_DEPTH),
         nest(hidden(1, [0]), MAX_DEPTH - 2),
+        hidden(nest(1, MAX_DEPTH - 2), [0]),
     ]
     too_deep = [
         nest(1, MAX_DEPTH + 1),
