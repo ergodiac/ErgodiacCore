@@ -500,6 +500,18 @@ def test_many_empty_compressed_parts_are_refused():
         read_replay(io.BytesIO(gzip.compress(b"") * 60_000 + whole), max_line=2000)
 
 
+def test_a_large_file_that_hardly_compresses_is_read():
+    header = EXAMPLE.read_bytes().splitlines(keepends=True)[0]
+    lines = [
+        b'{"type":"new","x":"%s"}\n' % hashlib.shake_256(b"%d" % number).hexdigest(40_000).encode()
+        for number in range(40)
+    ]
+    packed = gzip.compress(header + b"".join(lines), compresslevel=1)
+    assert len(packed) > 3 << 19
+    replay = read_replay(io.BytesIO(packed), max_line=100_000)
+    assert (replay.verdict, replay.problem) == ("incomplete", None)
+
+
 def test_the_seed_is_written_only_after_the_result():
     file = Kept()
     source = build([({}, example_secret(), 1)], SEED)
