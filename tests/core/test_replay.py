@@ -12,6 +12,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from ergodiac.core import replay_file
 from ergodiac.core.hidden import hidden
 from ergodiac.core.replay import (
     Audience,
@@ -478,6 +479,20 @@ def test_a_line_with_exactly_as_many_values_as_allowed_is_read():
     assert (replay.verdict, replay.problem) == ("incomplete", None)
 
 
+def test_the_exact_number_of_values_in_a_file_is_allowed(monkeypatch):
+    data = EXAMPLE.read_bytes()
+    values = sum(map(data.count, (b",", b"[", b"{")))
+    monkeypatch.setattr(replay_file, "MAX_TOTAL_VALUES", values)
+    assert load(data).verdict == "complete"
+    monkeypatch.setattr(replay_file, "MAX_TOTAL_VALUES", values - 1)
+    with pytest.raises(ReplayError, match="values"):
+        load(data)
+
+
+def test_the_largest_file_is_as_the_specification_says():
+    assert MAX_FILE == 134_217_728
+
+
 def test_many_empty_compressed_parts_are_refused():
     whole = gzip.compress(EXAMPLE.read_bytes())
     assert load(gzip.compress(b"") * 3 + whole).verdict == "complete"
@@ -593,9 +608,10 @@ def test_what_a_game_failed_on_is_only_for_the_organiser(reveal):
     copy = publish(full, SPECTATOR, reveal=reveal, seeds=False).result
     assert copy is not None
     assert (copy.last_actions, copy.stopped) == (None, "step_limit")
-    writer = ReplayWriter(Kept(), record(Header, **HEADER, audience={"kind": "spectator"}))
-    with pytest.raises(ReplayError, match="holds last_actions"):
-        writer.finish(result)
+    for kind in ("spectator", "analyst"):
+        writer = ReplayWriter(Kept(), record(Header, **HEADER, audience={"kind": kind}))
+        with pytest.raises(ReplayError, match="holds last_actions"):
+            writer.finish(result)
 
 
 def test_many_lines_cannot_add_up_to_too_many_values():
@@ -650,6 +666,24 @@ def test_the_exact_size_limit_of_a_writer():
     ReplayWriter(Kept(), header, max_bytes=size).write(simple())
     with pytest.raises(ReplayError, match="larger than its limit"):
         ReplayWriter(Kept(), header, max_bytes=size - 1).write(simple())
+
+
+def test_the_exact_number_of_values_of_a_writer(monkeypatch):
+    header = record(Header, **HEADER)
+    file = Kept()
+    ReplayWriter(file, header).write(simple())
+    values = sum(map(file.getvalue().count, (b",", b"[", b"{")))
+    monkeypatch.setattr(replay_file, "MAX_STEP_VALUES", values)
+    ReplayWriter(Kept(), header).write(simple())
+    monkeypatch.setattr(replay_file, "MAX_STEP_VALUES", values - 1)
+    with pytest.raises(ReplayError, match="more values than its limit"):
+        ReplayWriter(Kept(), header).write(simple())
+
+
+def test_text_is_written_as_utf_8_without_escapes():
+    file = Kept()
+    ReplayWriter(file, record(Header, **HEADER)).write(simple(state="é漢"))
+    assert "é漢".encode() in file.getvalue()
 
 
 @pytest.mark.parametrize(
@@ -779,7 +813,11 @@ def test_a_match_without_a_result_is_not_revealed():
     assert publish(source, SPECTATOR, reveal=False, seeds=False).result is None
 
 
-@pytest.mark.parametrize("viewer", [{"kind": "spectator"}, {"kind": "player", "seat": 0}])
+@pytest.mark.parametrize(
+    "viewer",
+    # A reader accepts kinds that it does not know, and only `organiser` may hold secrets.
+    [{"kind": "spectator"}, {"kind": "player", "seat": 0}, {"kind": "analyst"}],
+)
 @pytest.mark.parametrize(
     "secret",
     [
